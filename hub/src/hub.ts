@@ -63,14 +63,11 @@ const DELIVERY_TIMEOUT_MS = 5_000;
 const UPLOAD_LIFETIME_MS = 24 * 3600_000;
 const IMAGE_EXTENSION: Record<ImageType, string> = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/gif': 'gif', 'image/webp': 'webp' };
 
-// Claude Code ends an @ mention at whitespace and takes letters of any script, digits, and punctuation such as ()+, in it.
+// Claude Code ends an @ mention at whitespace and takes letters of any script, digits, and punctuation such as ()+, in it. The name keeps its extension, which tells Claude what kind of file it is.
 export function documentName(name: string): string {
-	const stem = name
-		.replace(/\.pdf$/i, '')
-		.replace(/[^\p{L}\p{N}._()+,-]+/gu, '_')
-		.replace(/^[._]+/, '')
-		.slice(0, 100);
-	return `${stem || 'document'}.pdf`;
+	const safe = name.replace(/[^\p{L}\p{N}._()+,-]+/gu, '_').replace(/^[._]+/, '');
+	const extension = /\.[\p{L}\p{N}]{1,16}$/u.exec(safe)?.[0] ?? '';
+	return `${safe.slice(0, safe.length - extension.length).slice(0, 100) || 'file'}${extension}`;
 }
 
 // Claude Code reports a message with its trailing whitespace trimmed and each pasted image ahead of it as [Image #N], numbered on from the images the session took before.
@@ -903,12 +900,12 @@ export class Hub {
 	}
 
 	private async send(session: Session, text: string, images: MessageImage[] = [], documents: MessageDocument[] = []): Promise<void> {
-		// Slash commands and bash mode do not always fire UserPromptSubmit, so only plain text waits for it. Behind an image or a PDF, a slash is plain text.
+		// Slash commands and bash mode do not always fire UserPromptSubmit, so only plain text waits for it. Behind an image or a file, a slash is plain text.
 		const attached = images.length > 0 || documents.length > 0;
 		const confirmable = attached || (!text.startsWith('/') && !text.startsWith('!'));
 		this.assertTakesInput(session);
 		const uploads = await this.saveUploads(images, documents);
-		// Claude Code reads a PDF that the message mentions with @. A space after each mention closes the file suggestions that the mention opens, which an Enter would otherwise pick from, and Claude Code trims it off the end of the message.
+		// Claude Code reads a file that the message mentions with @, or gives Claude its path when it is binary or too large to read whole. A space after each mention closes the file suggestions that the mention opens, which an Enter would otherwise pick from, and Claude Code trims it off the end of the message.
 		const typed = `${uploads.documents.map((path) => `@${path} `).join('')}${text}`;
 		const sent = sentPrompt(typed, images.length);
 		const delivery = (timeoutMs: number, typing?: Promise<void>) => (confirmable ? this.waitForHook(session, (event) => event.type === 'prompt' && sent(event.text), timeoutMs, typing) : Promise.resolve(true));
@@ -919,7 +916,7 @@ export class Hub {
 			if (!(await delivered)) throw new HubError('not_delivered', `claude did not confirm the message within ${STARTUP_TIMEOUT_MS / 1000} s`);
 			return;
 		}
-		// Claude Code attaches an image only from a paste, which a prompt on its command line is not, so it starts first and takes the message like a running session. A PDF goes the same way, so that a message reaches Claude Code one way whatever it carries.
+		// Claude Code attaches an image only from a paste, which a prompt on its command line is not, so it starts first and takes the message like a running session. A file goes the same way, so that a message reaches Claude Code one way whatever it carries.
 		if (session.claude.kind === 'exited') {
 			await this.killTmux((name) => name === tmuxName(session.id));
 			await this.launch(session, await this.resumeIdentity(session), reportedSettings(session));
@@ -944,7 +941,7 @@ export class Hub {
 		return join(this.options.stateDir, 'uploads');
 	}
 
-	// Claude Code keeps an image in the transcript once its path is pasted, and a PDF once Claude has read it, which it does in the turn the message starts, so a file needs to outlast only that turn, and a day is plenty. A PDF keeps its name in a folder of its own, so that Claude and the chat see the name.
+	// Claude Code keeps an image in the transcript once its path is pasted, and a text file or a PDF once Claude has read it, which it does in the turn the message starts. Claude opens other files with its tools while it works on them, mostly in that turn too, so a day is plenty. A file keeps its name in a folder of its own, so that Claude and the chat see the name.
 	private async saveUploads(images: MessageImage[], documents: MessageDocument[]): Promise<{ images: string[]; documents: string[] }> {
 		if (images.length === 0 && documents.length === 0) return { images: [], documents: [] };
 		const dir = this.uploadsDir();

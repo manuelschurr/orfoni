@@ -241,26 +241,23 @@ export function base64Bytes(data: string): number {
 export const MessageImage = z.object({ type: ImageType, data: z.base64().refine((data) => base64Bytes(data) <= MAX_IMAGE_BYTES, { message: 'an image is at most 10 MB' }) });
 export type MessageImage = z.infer<typeof MessageImage>;
 
-// Claude Code's Read tool takes a PDF of up to 20 MB.
+// Any other file goes as a document, up to the 20 MB of a PDF, the most Claude Code's Read tool takes. Claude Code reads text and PDFs that a message mentions, and gives Claude the path of a binary or a larger file, which Claude opens with its tools.
 export const MAX_DOCUMENT_BYTES = 20 * 1024 * 1024;
 export const MAX_DOCUMENTS = 5;
-export const DocumentType = z.enum(['application/pdf']);
-export type DocumentType = z.infer<typeof DocumentType>;
 
-// The name is the file's own, which the hub keeps so that Claude and the chat see it.
+// The name is the file's own, which the hub keeps so that Claude and the chat see it. Older apps also send the PDF's type, which the hub has no use for.
 export const MessageDocument = z.object({
-	type: DocumentType,
 	name: z.string().min(1).max(255),
-	data: z.base64().refine((data) => base64Bytes(data) <= MAX_DOCUMENT_BYTES, { message: 'a PDF is at most 20 MB' }),
+	data: z.base64().refine((data) => base64Bytes(data) <= MAX_DOCUMENT_BYTES, { message: 'a file is at most 20 MB' }),
 });
 export type MessageDocument = z.infer<typeof MessageDocument>;
 
-// The hub hands Claude Code a PDF as an @ mention of the file it saved, in a folder of its own under uploads named by a UUID, so the file keeps its name.
+// The hub hands Claude Code a file as an @ mention of the file it saved, in a folder of its own under uploads named by a UUID, so the file keeps its name.
 const UPLOAD_MENTION = /@\/\S*\/uploads\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/(\S+)/g;
 
 export type MessagePart = { kind: 'text'; text: string } | { kind: 'upload'; name: string };
 
-// A message as you sent it, with each PDF the hub mentioned for you as its name.
+// A message as you sent it, with each file the hub mentioned for you as its name.
 export function messageParts(text: string): MessagePart[] {
 	const parts: MessagePart[] = [];
 	let at = 0;
@@ -344,7 +341,7 @@ export const ClientRequest = z.discriminatedUnion('method', [
 	z.object({ id, method: z.literal('openSession'), sessionId: SessionId }),
 	z
 		.object({ id, method: z.literal('send'), sessionId: SessionId, text: z.string(), images: z.array(MessageImage).max(MAX_IMAGES).default([]), documents: z.array(MessageDocument).max(MAX_DOCUMENTS).default([]) })
-		.refine((request) => request.text !== '' || request.images.length > 0 || request.documents.length > 0, { message: 'a message needs text, an image or a PDF' }),
+		.refine((request) => request.text !== '' || request.images.length > 0 || request.documents.length > 0, { message: 'a message needs text, an image or a file' }),
 	z.object({ id, method: z.literal('decide'), requestId: RequestId, decision: Decision }),
 	z.object({ id, method: z.literal('interrupt'), sessionId: SessionId }),
 	z.object({ id, method: z.literal('stopSession'), sessionId: SessionId }),

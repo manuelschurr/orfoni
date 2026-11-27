@@ -639,7 +639,7 @@ test('the header shows how full the context is once Claude has answered, and the
 test('a PDF picked with the paperclip goes to Claude with the message, and the chat shows it by its name', async ({ page }) => {
 	const session = await startReady({ title: 'pdf check' });
 	await openSession(page, session);
-	await page.getByLabel('Attach images or PDFs').setInputFiles({ name: 'code word.pdf', mimeType: 'application/pdf', buffer: onePagePdf('The code word is OSPREY.') });
+	await page.getByLabel('Attach files').setInputFiles({ name: 'code word.pdf', mimeType: 'application/pdf', buffer: onePagePdf('The code word is OSPREY.') });
 	await expect(page.getByTitle('code word.pdf', { exact: true })).toBeVisible();
 	const box = page.getByRole('textbox', { name: 'Message' });
 	await box.fill('What is the code word in this PDF? Reply with just the code word.');

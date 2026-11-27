@@ -44,7 +44,7 @@
 		overflow-wrap: anywhere;
 	}
 
-	/* A PDF you sent, by its name. */
+	/* A file you sent, by its name. */
 	.upload {
 		display: inline-flex;
 		align-items: center;

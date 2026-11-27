@@ -451,18 +451,18 @@ describe('orfoni-hub against real Claude Code sessions', () => {
 	});
 
 	// Sessions here start in Manual mode, where Read asks first for a file outside the session's folder, as the uploads are.
-	test('a PDF sent with a message reaches Claude, who reads it without asking, in a running session and in one that starts again for it', async () => {
+	test('a PDF and a text file sent with a message reach Claude, who reads them without asking, in a running session and in one that starts again for it', async () => {
 		const { id } = await start({ prompt: 'Reply with exactly: ok', dir: TRUSTED_DIR });
 		await client.waitForSession(id, (s) => s.state === 'answered');
 		const since = client.mark();
-		await client.request('send', { sessionId: id, text: 'What is the code word in this PDF? Reply with just the code word.', documents: [{ type: 'application/pdf', name: 'code word.pdf', data: onePagePdf('The code word is PELICAN.').toString('base64') }] });
+		await client.request('send', { sessionId: id, text: 'What is the code word in this PDF? Reply with just the code word.', documents: [{ name: 'code word.pdf', data: onePagePdf('The code word is PELICAN.').toString('base64') }] });
 		await client.waitForChat(id, (item) => item.kind === 'user' && /^@\S+\/uploads\/[0-9a-f-]{36}\/code_word\.pdf What is the code word in this PDF\?/.test(item.text), since);
 		await client.waitForChat(id, (item) => item.kind === 'assistant' && /PELICAN/i.test(item.text), since);
 
 		await client.request('stopSession', { sessionId: id });
 		await client.waitForSession(id, (s) => s.state === 'offline');
 		const resumed = client.mark();
-		await client.request('send', { sessionId: id, text: 'And the code word in this one? Reply with just the code word.', documents: [{ type: 'application/pdf', name: 'second.pdf', data: onePagePdf('The code word is HERON.').toString('base64') }] });
+		await client.request('send', { sessionId: id, text: 'And the code word in this one? Reply with just the code word.', documents: [{ name: 'notes.md', data: Buffer.from('# Notes\n\nThe code word is HERON.\n').toString('base64') }] });
 		await client.waitForChat(id, (item) => item.kind === 'assistant' && /HERON/i.test(item.text), resumed);
 		const { chat } = (await client.request('openSession', { sessionId: id })) as { chat: ChatItem[] };
 		expect(chat.filter((item) => item.kind === 'approval')).toEqual([]);

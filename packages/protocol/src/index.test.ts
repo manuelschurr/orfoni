@@ -56,20 +56,25 @@ describe('parseClientRequest', () => {
 		expectBadMessage(JSON.stringify({ id: 6, method: 'send', sessionId: 's', text: 'hi', images: [{ type: 'image/png', data: 'not base64!' }] }));
 	});
 
-	test('a message carries up to 5 PDFs with their names, and a PDF alone is a message', () => {
-		const pdf = { type: 'application/pdf', name: 'Report (final).pdf', data: 'JVBERi0xLjQ=' };
-		expect(parseClientRequest(JSON.stringify({ id: 7, method: 'send', sessionId: 's', text: '', documents: [pdf] }))).toEqual({ id: 7, method: 'send', sessionId: 's', text: '', images: [], documents: [pdf] });
-		expectBadMessage(JSON.stringify({ id: 7, method: 'send', sessionId: 's', text: 'hi', documents: Array(6).fill(pdf) }));
-		expectBadMessage(JSON.stringify({ id: 7, method: 'send', sessionId: 's', text: 'hi', documents: [{ ...pdf, type: 'text/plain' }] }));
-		expectBadMessage(JSON.stringify({ id: 7, method: 'send', sessionId: 's', text: 'hi', documents: [{ ...pdf, name: '' }] }));
-		expectBadMessage(JSON.stringify({ id: 7, method: 'send', sessionId: 's', text: 'hi', documents: [{ type: 'application/pdf', data: 'JVBERi0xLjQ=' }] }));
+	test('a message carries up to 5 files of any kind with their names, and a file alone is a message', () => {
+		const notes = { name: 'notes (final).md', data: 'IyBQbGFu' };
+		const archive = { name: 'logs.tar.gz', data: 'H4sIAAAA' };
+		expect(parseClientRequest(JSON.stringify({ id: 7, method: 'send', sessionId: 's', text: '', documents: [notes, archive] }))).toEqual({ id: 7, method: 'send', sessionId: 's', text: '', images: [], documents: [notes, archive] });
+		expectBadMessage(JSON.stringify({ id: 7, method: 'send', sessionId: 's', text: 'hi', documents: Array(6).fill(notes) }));
+		expectBadMessage(JSON.stringify({ id: 7, method: 'send', sessionId: 's', text: 'hi', documents: [{ ...notes, name: '' }] }));
+		expectBadMessage(JSON.stringify({ id: 7, method: 'send', sessionId: 's', text: 'hi', documents: [{ data: 'IyBQbGFu' }] }));
 	});
 
-	test('a PDF is at most 20 MB, the most Claude Code reads', () => {
+	test('a PDF from an older app still goes, with the type it carries left out', () => {
+		const pdf = { type: 'application/pdf', name: 'Report.pdf', data: 'JVBERi0xLjQ=' };
+		expect(parseClientRequest(JSON.stringify({ id: 7, method: 'send', sessionId: 's', text: 'hi', documents: [pdf] }))).toMatchObject({ documents: [{ name: 'Report.pdf', data: 'JVBERi0xLjQ=' }] });
+	});
+
+	test('a file is at most 20 MB, the most Claude Code reads of a PDF', () => {
 		const data = (bytes: number) => Buffer.alloc(bytes).toString('base64');
 		expect(MAX_DOCUMENT_BYTES).toBe(20 * 1024 * 1024);
-		expect(parseClientRequest(JSON.stringify({ id: 7, method: 'send', sessionId: 's', text: 'hi', documents: [{ type: 'application/pdf', name: 'a.pdf', data: data(MAX_DOCUMENT_BYTES) }] }))).toMatchObject({ text: 'hi' });
-		expectBadMessage(JSON.stringify({ id: 7, method: 'send', sessionId: 's', text: 'hi', documents: [{ type: 'application/pdf', name: 'a.pdf', data: data(MAX_DOCUMENT_BYTES + 1) }] }));
+		expect(parseClientRequest(JSON.stringify({ id: 7, method: 'send', sessionId: 's', text: 'hi', documents: [{ name: 'a.zip', data: data(MAX_DOCUMENT_BYTES) }] }))).toMatchObject({ text: 'hi' });
+		expectBadMessage(JSON.stringify({ id: 7, method: 'send', sessionId: 's', text: 'hi', documents: [{ name: 'a.zip', data: data(MAX_DOCUMENT_BYTES + 1) }] }));
 	});
 
 	test('an image is at most 10 MB', () => {
@@ -365,12 +370,12 @@ describe('earlier conversations', () => {
 describe('messageParts', () => {
 	const upload = '@/home/me/.local/state/orfoni/uploads/0b6c2e1a-1111-4222-8333-944455556666/Report_(final).pdf';
 
-	test('shows each PDF the hub mentioned as its name, and leaves the rest of the message as typed', () => {
-		expect(messageParts(`[Image #1] ${upload} ${upload.replace('Report_(final)', 'März')} What do they say?`)).toEqual([
+	test('shows each file the hub mentioned as its name, and leaves the rest of the message as typed', () => {
+		expect(messageParts(`[Image #1] ${upload} ${upload.replace('Report_(final).pdf', 'März_notes.md')} What do they say?`)).toEqual([
 			{ kind: 'text', text: '[Image #1] ' },
 			{ kind: 'upload', name: 'Report_(final).pdf' },
 			{ kind: 'text', text: ' ' },
-			{ kind: 'upload', name: 'März.pdf' },
+			{ kind: 'upload', name: 'März_notes.md' },
 			{ kind: 'text', text: ' What do they say?' },
 		]);
 		expect(messageParts(upload)).toEqual([{ kind: 'upload', name: 'Report_(final).pdf' }]);

@@ -321,7 +321,7 @@ async function pickInAndroid(name: string): Promise<void> {
 	throw new Error(`Android's picker did not offer ${name}`);
 }
 
-// The paperclip opens Android's own document picker with the types the message box takes, which has to offer a PDF next to images.
+// The paperclip opens Android's own document picker for files of any kind, which has to offer a PDF next to images.
 test('a PDF picked in Android\'s picker with the paperclip goes to Claude with the message', async () => {
 	const tag = randomUUID().slice(0, 8);
 	const name = `orfoni-${tag}.pdf`;
@@ -335,7 +335,7 @@ test('a PDF picked in Android\'s picker with the paperclip goes to Claude with t
 		await startSession(`pdf ${tag}`, 'Reply with exactly: ready');
 		await page.getByRole('navigation', { name: 'Sessions' }).getByText(`pdf ${tag}`).click();
 		await expect(page.getByRole('article', { name: 'Claude' }).last()).toContainText('ready', { timeout: REPLY_MS });
-		await page.getByTitle('Attach images or PDFs, or paste or drop them into the message').click();
+		await page.getByTitle('Attach files, or paste or drop them into the message').click();
 		await pickInAndroid(name);
 		await expect(page.getByTitle(name, { exact: true })).toBeVisible();
 		await phoneScreenshot('attached.png');

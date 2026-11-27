@@ -40,7 +40,7 @@ function statusLine(socket: string, original: OriginalStatusLine | null): object
 	return { type: 'command', command: `${copy} printf '%s\\n' "$input" | eval ${shellQuote(command)}`, ...display, refreshInterval: Math.min(refreshInterval ?? REFRESH_SECONDS, REFRESH_SECONDS) };
 }
 
-// Claude Code reads a PDF that a message mentions with its Read tool, which asks first for a file outside the session's folder, where the hub saves what you send.
+// Claude Code reads a file that a message mentions with its Read tool, which asks first for a file outside the session's folder, where the hub saves what you send.
 function uploadReads(uploads: string): object {
 	return { allow: [`Read(/${uploads}/**)`] };
 }

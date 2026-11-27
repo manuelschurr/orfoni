@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { DocumentType, ImageType, MAX_DOCUMENT_BYTES, MAX_DOCUMENTS, MAX_IMAGE_BYTES, MAX_IMAGES, type SessionId, type SlashCommand } from '@orfoni/protocol';
+	import { ImageType, MAX_DOCUMENT_BYTES, MAX_DOCUMENTS, MAX_IMAGE_BYTES, MAX_IMAGES, type SessionId, type SlashCommand } from '@orfoni/protocol';
 	import { onMount, tick } from 'svelte';
 	import type { Attached, Attachment } from '../drafts.svelte';
 	import type { HubClient } from '../hub-client.svelte';
@@ -7,7 +7,7 @@
 
 	const KINDS = {
 		image: { most: MAX_IMAGES, bytes: MAX_IMAGE_BYTES, one: 'An image', many: 'images' },
-		document: { most: MAX_DOCUMENTS, bytes: MAX_DOCUMENT_BYTES, one: 'A PDF', many: 'PDFs' },
+		document: { most: MAX_DOCUMENTS, bytes: MAX_DOCUMENT_BYTES, one: 'A file', many: 'files besides images' },
 	} as const;
 
 	// On a touch screen Enter adds a line, since the keyboard there has no Shift+Enter to reach for, and Send sends.
@@ -76,25 +76,28 @@
 		return list.length === 1 ? list[0]! : `${list.slice(0, -1).join(', ')} and ${list.at(-1)}`;
 	}
 
-	function kindOf(file: File): Attachment | null {
+	// Claude Code attaches these kinds of image, and Claude sees them. Any other file goes as a document, which Claude reads or opens with its tools.
+	function kindOf(file: File): Attachment {
 		const image = ImageType.safeParse(file.type);
-		if (image.success) return { kind: 'image', type: image.data };
-		const document = DocumentType.safeParse(file.type);
-		return document.success ? { kind: 'document', type: document.data } : null;
+		return image.success ? { kind: 'image', type: image.data } : { kind: 'document' };
+	}
+
+	// The extension says what kind of file it is, as a file manager would.
+	function kindLabel(name: string): string {
+		return /\.([^.]{1,8})$/.exec(name)?.[1]?.toUpperCase() ?? 'File';
 	}
 
 	const are = (files: File[]) => (files.length === 1 ? 'is' : 'are');
 
 	// What does not fit stays out with its reason, and what fits goes in.
 	async function attach(files: File[]): Promise<void> {
-		const unreadable = files.filter((file) => kindOf(file) === null);
-		const reasons: string[] = unreadable.length > 0 ? [`orfoni sends PNG, JPEG, GIF and WebP images and PDFs, which ${names(unreadable)} ${are(unreadable)} not.`] : [];
+		const reasons: string[] = [];
 		const fitting: { file: File; attachment: Attachment }[] = [];
 		for (const kind of ['image', 'document'] as const) {
 			const { most, bytes, one, many } = KINDS[kind];
 			const ofKind = files.flatMap((file) => {
 				const attachment = kindOf(file);
-				return attachment?.kind === kind ? [{ file, attachment }] : [];
+				return attachment.kind === kind ? [{ file, attachment }] : [];
 			});
 			const large = ofKind.filter(({ file }) => file.size > bytes).map(({ file }) => file);
 			const small = ofKind.filter(({ file }) => file.size <= bytes);
@@ -157,7 +160,7 @@
 				sessionId,
 				message.trim() === '' ? '' : message,
 				attached.flatMap((image) => (image.kind === 'image' ? [{ type: image.type, data: data(image) }] : [])),
-				attached.flatMap((document) => (document.kind === 'document' ? [{ type: document.type, name: document.name, data: data(document) }] : [])),
+				attached.flatMap((document) => (document.kind === 'document' ? [{ name: document.name, data: data(document) }] : [])),
 			);
 			client.drafts.sent(sessionId, { text: message, attachments: attached });
 		} catch (e) {
@@ -215,7 +218,7 @@
 							<span class="document" title={attachment.name}>
 								<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5.5 2.5h6l4 4v10a1 1 0 01-1 1h-9a1 1 0 01-1-1v-13a1 1 0 011-1z" /><path d="M11.5 2.5v4h4" /></svg>
 								<span class="document-name">{attachment.name}</span>
-								<span class="document-kind" aria-hidden="true">PDF</span>
+								<span class="document-kind" aria-hidden="true">{kindLabel(attachment.name)}</span>
 							</span>
 						{/if}
 						<button type="button" class="remove" aria-label="Remove {attachment.name}" title="Remove {attachment.name}" onclick={() => remove(attachment)}>
@@ -245,8 +248,8 @@
 				{/each}
 			</ul>
 		{/if}
-		<label class="attach" title="Attach images or PDFs, or paste or drop them into the message">
-			<input type="file" accept={[...ImageType.options, ...DocumentType.options].join(',')} multiple aria-label="Attach images or PDFs" onchange={picked} />
+		<label class="attach" title="Attach files, or paste or drop them into the message">
+			<input type="file" multiple aria-label="Attach files" onchange={picked} />
 			<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M14.5 9.5l-5.3 5.3a3.2 3.2 0 01-4.5-4.5l6-6a2.1 2.1 0 013 3l-6 6a1 1 0 01-1.5-1.5l5.3-5.3" /></svg>
 		</label>
 		<textarea

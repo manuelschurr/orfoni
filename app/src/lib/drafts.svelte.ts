@@ -1,7 +1,7 @@
-import type { DocumentType, ImageType, SessionId } from '@orfoni/protocol';
+import type { ImageType, SessionId } from '@orfoni/protocol';
 import { SvelteMap } from 'svelte/reactivity';
 
-export type Attachment = { kind: 'image'; type: ImageType } | { kind: 'document'; type: DocumentType };
+export type Attachment = { kind: 'image'; type: ImageType } | { kind: 'document' };
 export type Attached = Attachment & {
 	name: string;
 	// Read once, for the thumbnail and for sending.
