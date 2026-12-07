@@ -740,14 +740,18 @@ export class Hub {
 		if (model === undefined && effort === undefined && permissionMode === undefined) throw new HubError('bad_message', 'relaunchSession needs a model, an effort, or a permission mode');
 		if (!RELAUNCHABLE.has(session.model.state)) throw new HubError('not_ready', `session ${session.id} is ${session.model.state}`);
 		const settings = reportedSettings(session, { model, effort, permissionMode });
+		await this.endClaude(session);
+		await this.launch(session, await this.resumeIdentity(session), settings);
+		return { session: summary(session) };
+	}
+
+	private async endClaude(session: Session): Promise<void> {
 		const pane = (await this.options.tmux.listSessions()).find((candidate) => candidate.name === tmuxName(session.id) && !candidate.paneDead);
 		await this.killTmux((name) => name === tmuxName(session.id));
 		if (pane && !(await this.ended(pane.panePid))) {
 			throw new HubError('internal', `Claude Code (process ${pane.panePid}) was still running ${EXIT_TIMEOUT_MS / 1000} s after its tmux session ended, so orfoni started nothing`);
 		}
 		this.paneExited(session);
-		await this.launch(session, await this.resumeIdentity(session), settings);
-		return { session: summary(session) };
 	}
 
 	private async ended(pid: number, procStart?: string): Promise<boolean> {
@@ -900,7 +904,7 @@ export class Hub {
 		}
 	}
 
-	private async send(session: Session, text: string, images: MessageImage[] = [], documents: MessageDocument[] = []): Promise<void> {
+	private async send(session: Session, text: string, images: MessageImage[] = [], documents: MessageDocument[] = [], settings: ClaudeSettings = reportedSettings(session)): Promise<void> {
 		// Slash commands and bash mode do not always fire UserPromptSubmit, so only plain text waits for it. Behind an image or a file, a slash is plain text.
 		const attached = images.length > 0 || documents.length > 0;
 		const confirmable = attached || (!text.startsWith('/') && !text.startsWith('!'));
@@ -913,14 +917,14 @@ export class Hub {
 		if (session.claude.kind === 'exited' && !attached) {
 			const delivered = delivery(STARTUP_TIMEOUT_MS);
 			await this.killTmux((name) => name === tmuxName(session.id));
-			await this.launch(session, await this.resumeIdentity(session), reportedSettings(session), text);
+			await this.launch(session, await this.resumeIdentity(session), settings, text);
 			if (!(await delivered)) throw new HubError('not_delivered', `claude did not confirm the message within ${STARTUP_TIMEOUT_MS / 1000} s`);
 			return;
 		}
 		// Claude Code attaches an image only from a paste, which a prompt on its command line is not, so it starts first and takes the message like a running session. A file goes the same way, so that a message reaches Claude Code one way whatever it carries.
 		if (session.claude.kind === 'exited') {
 			await this.killTmux((name) => name === tmuxName(session.id));
-			await this.launch(session, await this.resumeIdentity(session), reportedSettings(session));
+			await this.launch(session, await this.resumeIdentity(session), settings);
 		}
 		if (session.claude.kind === 'launching' && !(await this.waitForHook(session, (event) => event.type === 'session_start', STARTUP_TIMEOUT_MS))) {
 			throw new HubError('not_ready', `Claude Code did not start within ${STARTUP_TIMEOUT_MS / 1000} s`);
@@ -1232,16 +1236,18 @@ export class Hub {
 		}
 	}
 
-	// A refused message goes on to the next model with the conversation as it stands, as it does when you switch with /model and write continue. Unlike after an outage, there is nothing to wait for.
+	// A refused message goes on to the next model with the conversation as it stands, as it does when you switch with /model and write continue. Unlike after an outage, there is nothing to wait for. The continue goes on the command line of the new Claude Code, because one typed as it starts can take longer to confirm than a typed message gets (measured 2026-12-07).
 	private async switchModel(session: Session): Promise<void> {
 		const { refusal } = session.model;
 		if (refusal?.step !== 'switching') return;
 		try {
-			await this.relaunch(session, { model: refusal.to });
+			if (!RELAUNCHABLE.has(session.model.state)) throw new HubError('not_ready', `session ${session.id} is ${session.model.state}`);
+			const settings = reportedSettings(session, { model: refusal.to });
+			await this.endClaude(session);
 			// You wrote or stopped Claude meanwhile.
 			if (session.model.refusal !== refusal || this.sessions.get(session.id) !== session) return;
 			this.apply(session, { kind: 'continuing', at: Date.now() });
-			await this.send(session, CONTINUE_TEXT);
+			await this.send(session, CONTINUE_TEXT, [], [], settings);
 		} catch (error) {
 			this.options.log(`orfoni-hub: moving the refused message of session ${session.id} to ${refusal.to} failed: ${(error as Error).message}`);
 			if (this.sessions.get(session.id) === session) this.apply(session, { kind: 'continue_dropped', note: `orfoni could not send this message to ${modelName(refusal.to)}: ${(error as Error).message}`, at: Date.now() });

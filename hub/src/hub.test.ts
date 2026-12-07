@@ -2836,8 +2836,8 @@ describe('refusals', () => {
 	const NAMES: Record<string, string> = { [OPUS_5_5]: 'Opus 5.5', [OPUS_4_8]: 'Opus 4.8', [FABLE]: 'Fable 5.2' };
 	const refusedText = (model: string) => `API Error: ${NAMES[model]} can't help with this. Start a new session to continue.`;
 	const MALFORMED = 'API Error: 400 The request was malformed.';
-	const continues = () => fake.of('submit').filter(([, text]) => text === 'continue');
 	const launches = () => fake.of('newSession').map(([, , , command]) => command as string[]);
+	const continues = () => launches().filter((command) => command.at(-2) === '--' && command.at(-1) === 'continue');
 	const notices = (client: TestClient, id: SessionId) => client.chat(id).flatMap((item) => (item.kind === 'notice' ? [item.text] : []));
 	const failedNotices = (client: TestClient) => client.messages.filter((message) => message.type === 'notice' && message.kind === 'failed');
 
@@ -2865,11 +2865,10 @@ describe('refusals', () => {
 		await hub.hook(id, body('StopFailure-docs-example', claude, { error: 'invalid_request', last_assistant_message: model === null ? MALFORMED : refusedText(model), transcript_path: refusalTranscript(claude, model) }));
 	}
 
-	// Claude Code starts again on the conversation, and the hub types continue once it takes input.
+	// Claude Code starts again on the conversation with continue on its command line, and takes it.
 	async function takeContinue(id: SessionId, claude: ClaudeSessionId, sent: number): Promise<void> {
-		await hub.hook(id, body('SessionStart', claude, { source: 'resume' }));
-		await vi.advanceTimersByTimeAsync(2000);
 		await untilRealTime(() => continues().length === sent);
+		await hub.hook(id, body('SessionStart', claude, { source: 'resume' }));
 		await hub.hook(id, body('UserPromptSubmit', claude, { prompt: 'continue' }));
 	}
 
@@ -2879,10 +2878,10 @@ describe('refusals', () => {
 		await refuse(id, claude, OPUS_5_5);
 		await untilRealTime(() => launches().length === 2);
 		expect(fake.of('killSession')).toEqual([[`orfoni-${id}`]]);
-		expect(launches()[1]).toEqual(['claude', `--resume=${claude}`, '--settings', settings, '--model', OPUS_4_8, '--effort', 'high', '--permission-mode', 'default']);
+		expect(launches()[1]).toEqual(['claude', `--resume=${claude}`, '--settings', settings, '--model', OPUS_4_8, '--effort', 'high', '--permission-mode', 'default', '--', 'continue']);
 		expect(notices(client, id)).toEqual([refusedText(OPUS_5_5), 'Opus 5.5 refused this message, so orfoni sends it to Opus 4.8.']);
 		await takeContinue(id, claude, 1);
-		expect(continues()).toEqual([[`orfoni-${id}`, 'continue']]);
+		expect(fake.of('submit')).toEqual([]);
 		expect(client.session(id)).toMatchObject({ state: 'working', limit: null, apiError: null });
 		expect(client.chat(id).at(-1)).toMatchObject({ kind: 'user', text: 'continue' });
 		expect(failedNotices(client)).toEqual([]);
@@ -2940,7 +2939,7 @@ describe('refusals', () => {
 		expect(notices(client, id).at(-1)).toBe('Fable 5.2 refused this message, so orfoni sends it to Opus 5.5.');
 	});
 
-	test('Stop while the hub starts Claude Code again on another model keeps the message from going on', async () => {
+	test('Stop while the hub ends Claude Code to start it on another model keeps it from starting again', async () => {
 		const client = await startHub();
 		const { id, claude } = await onOpus(client);
 		writeStat(1000, '1');
@@ -2948,24 +2947,24 @@ describe('refusals', () => {
 		await untilRealTime(() => fake.of('killSession').length > 0);
 		await client.ok('stopSession', { sessionId: id });
 		rmSync(join(dir, 'root/proc/1000'), { recursive: true, force: true });
-		await stepUntil(() => launches().length === 2);
-		await hub.hook(id, body('SessionStart', claude, { source: 'resume' }));
 		await vi.advanceTimersByTimeAsync(600_000);
-		expect(continues()).toEqual([]);
+		expect(launches()).toHaveLength(1);
+		expect(client.session(id)).toMatchObject({ state: 'offline' });
 		expect(logs).toEqual([]);
 	});
 
-	test('a model Claude Code does not start on says so in the chat, and nothing more is sent', async () => {
+	test('a Claude Code that does not take the continue within 30 s says so in the chat, and nothing more is sent', async () => {
 		const client = await startHub();
 		const { id, claude } = await onOpus(client);
 		await refuse(id, claude, OPUS_5_5);
 		await untilRealTime(() => launches().length === 2);
 		await step(31_000);
 		await untilRealTime(() => notices(client, id).length === 3);
-		expect(notices(client, id).at(-1)).toBe('orfoni could not send this message to Opus 4.8: Claude Code did not start within 30 s');
-		expect(logs).toEqual([`orfoni-hub: moving the refused message of session ${id} to ${OPUS_4_8} failed: Claude Code did not start within 30 s`]);
+		expect(notices(client, id).at(-1)).toBe('orfoni could not send this message to Opus 4.8: claude did not confirm the message within 30 s');
+		expect(logs).toEqual([`orfoni-hub: moving the refused message of session ${id} to ${OPUS_4_8} failed: claude did not confirm the message within 30 s`]);
 		await vi.advanceTimersByTimeAsync(600_000);
-		expect(continues()).toEqual([]);
+		expect(continues()).toHaveLength(1);
+		expect(fake.of('submit')).toEqual([]);
 		expect(launches()).toHaveLength(2);
 	});
 });
