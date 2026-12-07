@@ -39,7 +39,7 @@ import { folderFile, listFolder } from './folder.js';
 import { HookParseError, holdsResponse, hookName, parseHookEvent, type HookEvent } from './hooks/events.js';
 import { joinHistory, lastEntryAt, normalizeHistory, turnEnded } from './history.js';
 import { HubError } from './hub-error.js';
-import { CONTINUE_TEXT, continueAt, limitReset, MAX_CONTINUES } from './limit.js';
+import { CONTINUE_TEXT, continueAt, failedTurn, MAX_CONTINUES, type FailedTurn } from './limit.js';
 import { paneMemory, scopeMemory, serverMemory, systemMemory, type ScopeMemory } from './memory.js';
 import { Registry, type OtherProcess } from './others.js';
 import { PlanUsage } from './plan-usage.js';
@@ -1210,18 +1210,18 @@ export class Hub {
 	// Claude Code names the reset time of the limit a turn ran into only in the transcript.
 	private async readLimit(session: Session, { transcriptPath, claudeSessionId }: StopFailure): Promise<void> {
 		const { limit } = session.model;
-		let resetsAt: number | null | undefined;
+		let turn: FailedTurn | undefined;
 		// The hook names the file, which is the session's own when it is named after its conversation.
 		if (transcriptPath !== null && basename(transcriptPath) === `${claudeSessionId}.jsonl`) {
-			for (let tries = 0; tries < LIMIT_READ_TRIES && resetsAt === undefined; tries++) {
+			for (let tries = 0; tries < LIMIT_READ_TRIES && turn === undefined; tries++) {
 				if (tries > 0) await delay(LIMIT_READ_WAIT_MS);
-				resetsAt = await limitReset(transcriptPath);
+				turn = await failedTurn(transcriptPath);
 			}
 		}
 		// A turn started since then, and what that one runs into is read on its own.
 		if (limit === null || session.model.limit !== limit || this.sessions.get(session.id) !== session) return;
-		if (resetsAt === undefined) this.options.log(`orfoni-hub: session ${session.id} ran into a rate limit, and its transcript does not say when that resets, so orfoni sends it no continue`);
-		this.planContinue(session, resetsAt ?? null);
+		if (turn === undefined) this.options.log(`orfoni-hub: session ${session.id} ran into a rate limit, and its transcript does not say when that resets, so orfoni sends it no continue`);
+		this.planContinue(session, turn?.kind === 'limit' ? turn.resetsAt : null);
 	}
 
 	private planContinue(session: Session, resetsAt: number | null): void {

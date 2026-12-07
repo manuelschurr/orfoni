@@ -13,7 +13,7 @@ const TAIL_BYTES = 256 * 1024;
 
 const Reset = z.object({ resetsAt: z.number() });
 
-// Claude Code ends a turn that ran into a plan limit with an assistant entry of its own, which carries error "rate_limit" and the limit's reset time in seconds since the epoch: under quotaLimits from 2.1.265 on, and also under apiErrorParams from 2.1.319 on. The hooks and the Agent SDK's transcript reader leave both out.
+// Claude Code ends a turn that ran into a plan limit with an assistant entry of its own, which carries error "rate_limit" and the limit's reset time in seconds since the epoch: under quotaLimits from 2.1.265 on, and also under apiErrorParams from 2.1.319 on. It ends a turn that a model refused the same way, with error "invalid_request", stop_reason "refusal" and the model's ID under refusingModel (seen from 2.1.325 to 2.1.337). The hooks and the Agent SDK's transcript reader leave all of these out.
 const Entry = z.object({
 	type: z.literal('assistant'),
 	isSidechain: z.boolean().optional(),
@@ -21,6 +21,10 @@ const Entry = z.object({
 	apiErrorParams: z.object({ rate_limit_info: z.unknown() }).optional(),
 	quotaLimits: z.unknown().optional(),
 });
+const Refusal = z.object({ message: z.object({ stop_reason: z.literal('refusal') }), refusingModel: z.string() });
+
+// How the transcript's last turn failed: on a plan limit, with its reset time in milliseconds since the epoch when Claude Code named one, on a model that refused the message, or on another error.
+export type FailedTurn = { kind: 'limit'; resetsAt: number | null } | { kind: 'refusal'; model: string } | { kind: 'other' };
 
 async function tail(path: string): Promise<string | null> {
 	try {
@@ -38,8 +42,8 @@ async function tail(path: string): Promise<string | null> {
 	}
 }
 
-// When the limit resets that the transcript's last turn ran into, in milliseconds since the epoch. null when that turn failed without naming a reset time, as on an error that is no plan limit. undefined when the transcript does not end on a failed turn, as while Claude Code has not written the failure yet, or cannot be read.
-export async function limitReset(transcriptPath: string): Promise<number | null | undefined> {
+// undefined when the transcript does not end on a failed turn, as while Claude Code has not written the failure yet, or cannot be read.
+export async function failedTurn(transcriptPath: string): Promise<FailedTurn | undefined> {
 	const text = await tail(transcriptPath);
 	if (text === null) return undefined;
 	for (const line of text.split('\n').reverse()) {
@@ -54,12 +58,15 @@ export async function limitReset(transcriptPath: string): Promise<number | null 
 		if (!entry.success || entry.data.isSidechain) continue;
 		const { error, apiErrorParams, quotaLimits } = entry.data;
 		if (error === undefined) return undefined;
-		if (error !== 'rate_limit') return null;
-		for (const info of [apiErrorParams?.rate_limit_info, quotaLimits]) {
-			const reset = Reset.safeParse(info);
-			if (reset.success) return reset.data.resetsAt * 1000;
+		if (error === 'rate_limit') {
+			for (const info of [apiErrorParams?.rate_limit_info, quotaLimits]) {
+				const reset = Reset.safeParse(info);
+				if (reset.success) return { kind: 'limit', resetsAt: reset.data.resetsAt * 1000 };
+			}
+			return { kind: 'limit', resetsAt: null };
 		}
-		return null;
+		const refusal = Refusal.safeParse(raw);
+		return refusal.success ? { kind: 'refusal', model: refusal.data.refusingModel } : { kind: 'other' };
 	}
 	return undefined;
 }
