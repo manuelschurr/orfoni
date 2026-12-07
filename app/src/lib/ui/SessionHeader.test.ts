@@ -471,6 +471,23 @@ test('a narrow header has a control with the count of done tasks that opens the 
 	expect(screen.queryByRole('button', { name: /^Show the task list/ })).toBeNull();
 });
 
+// A phone shows the Model setting only under More, so a session orfoni moved to another model would otherwise run on it unnoticed.
+test('a narrow header says which model refused a message and which one the session runs on without opening More, until it runs on another model', async () => {
+	const { report } = await header({ modelSwitch: { refusedBy: ['claude-opus-5-5'], to: 'claude-opus-4-8' } }, { narrow: true });
+	expect(screen.getByRole('button', { name: 'More' }).getAttribute('aria-expanded')).toBe('false');
+	expect(note()).toBe('Opus 5.5 refused a message, so this session runs on Opus 4.8.');
+	report({ modelSwitch: null });
+	await vi.waitFor(() => expect(note()).toBeNull());
+});
+
+test('a wide header says it as well, and a header of a session orfoni never moved says nothing of it', async () => {
+	const { unmount } = await header({ modelSwitch: { refusedBy: ['claude-opus-5-5', 'claude-opus-4-8'], to: 'claude-fable-5-2' } });
+	expect(note()).toBe('Opus 5.5 and Opus 4.8 refused a message, so this session runs on Fable 5.2.');
+	unmount();
+	await header({ model: { id: 'claude-opus-4-8', name: 'Opus 4.8' } }, { narrow: true });
+	expect(note()).toBeNull();
+});
+
 test('a narrow header still renames the session', async () => {
 	const { transport, session } = await header({ state: 'idle' }, { narrow: true });
 	await fireEvent.click(screen.getByRole('button', { name: 'Rename' }));

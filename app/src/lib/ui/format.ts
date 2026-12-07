@@ -1,4 +1,4 @@
-import { Effort, PermissionMode, withUploadNames, type ChatItem, type OtherSession, type PastConversation, type SessionStateKind, type SessionSummary, type WindowStart } from '@orfoni/protocol';
+import { Effort, modelName, modelNames, PermissionMode, withUploadNames, type ChatItem, type OtherSession, type PastConversation, type SessionStateKind, type SessionSummary, type WindowStart } from '@orfoni/protocol';
 import type { SavedFile } from '../device-files';
 import type { Transfer } from '../files.svelte';
 
@@ -85,6 +85,11 @@ export function limitNote(limit: NonNullable<SessionSummary['limit']>, now: numb
 // When orfoni sends continue to a session whose turn ended on an API error, or null once it sends no more, which the chat says.
 export function apiErrorNote(apiError: NonNullable<SessionSummary['apiError']>, now: number): string | null {
 	return apiError.continuesAt === null ? null : `orfoni sends continue ${atTime(apiError.continuesAt, now)}.`;
+}
+
+// Which models refused a message and the model orfoni moved the session to, while it runs there. A phone shows the model only under More, so the header says it where it always shows.
+export function modelSwitchNote(modelSwitch: SessionSummary['modelSwitch']): string | null {
+	return modelSwitch === null ? null : `${modelNames(modelSwitch.refusedBy)} refused a message, so this session runs on ${modelName(modelSwitch.to)}.`;
 }
 
 // When orfoni sends continue to a session, after a plan limit or an API error, or null when it sends none.

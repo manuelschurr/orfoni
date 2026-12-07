@@ -2,7 +2,7 @@
 	import type { SessionSummary } from '@orfoni/protocol';
 	import { tick } from 'svelte';
 	import type { Change, HubClient, Result, Setting } from '../hub-client.svelte';
-	import { apiErrorNote, bytes, effortChoices, effortLabel, limitNote, modeChoices, modeLabel, modelChoices, modelLabel, oomKills, sessionState, sessionTitle, tasksDone, titleFrom, type Choices } from './format';
+	import { apiErrorNote, bytes, effortChoices, effortLabel, limitNote, modeChoices, modeLabel, modelChoices, modelLabel, modelSwitchNote, oomKills, sessionState, sessionTitle, tasksDone, titleFrom, type Choices } from './format';
 
 	let {
 		client,
@@ -55,6 +55,7 @@
 	const contextHigh = $derived(session.context !== null && session.context >= 80);
 	// Read anew with each report of the session, which is when a limit, an API error, or its continue changes.
 	const halted = $derived(session.limit ? limitNote(session.limit, Date.now()) : session.apiError ? apiErrorNote(session.apiError, Date.now()) : null);
+	const switched = $derived(modelSwitchNote(session.modelSwitch));
 	const changes = $derived(client.changes.filter((change) => change.sessionId === session.id));
 	const restarting = $derived(changes.some((change) => change.phase !== 'unreported'));
 	const notes: Record<Change['phase'], (to: string) => string> = {
@@ -185,6 +186,7 @@
 			<span class="folder" title={session.projectDir}>{session.projectDir}</span>
 		</p>
 		{#if halted}<p class="where" role="status">{halted}</p>{/if}
+		{#if switched}<p class="where" role="status">{switched}</p>{/if}
 		{#if session.summary && (!narrow || more)}<p class="where" title={session.summary.status}>{session.summary.status}</p>{/if}
 	</div>
 	{#if narrow && session.taskList?.length}

@@ -1,7 +1,7 @@
 import type { ChatItem } from '@orfoni/protocol';
 import { expect, test } from 'vitest';
 import { summary } from '../testing';
-import { apiErrorNote, atTime, continuesAt, conversationPrompt, conversationTitle, limitNote, minutesOfDay, sessionState, sessionTitle, shortTime, timeOfDay, windowStartNote } from './format';
+import { apiErrorNote, atTime, continuesAt, conversationPrompt, conversationTitle, limitNote, minutesOfDay, modelSwitchNote, sessionState, sessionTitle, shortTime, timeOfDay, windowStartNote } from './format';
 
 const user = (text: string): ChatItem => ({ kind: 'user', id: text, text, at: 1000 });
 
@@ -49,6 +49,12 @@ test('a session that ran into a plan limit says when the limit resets and when o
 test('a session whose turn ended on an API error says when orfoni sends continue, and nothing once it sends no more', () => {
 	expect(apiErrorNote({ continuesAt: at(21, 13) }, at(21, 12))).toBe('orfoni sends continue at 21:13.');
 	expect(apiErrorNote({ continuesAt: null }, at(21, 12))).toBeNull();
+});
+
+test('a session orfoni moved to another model after a refusal says which models refused and which one it runs on, and one it never moved says nothing', () => {
+	expect(modelSwitchNote({ refusedBy: ['claude-opus-5-5'], to: 'claude-opus-4-8' })).toBe('Opus 5.5 refused a message, so this session runs on Opus 4.8.');
+	expect(modelSwitchNote({ refusedBy: ['claude-opus-5-5', 'claude-opus-4-8'], to: 'claude-fable-5-2' })).toBe('Opus 5.5 and Opus 4.8 refused a message, so this session runs on Fable 5.2.');
+	expect(modelSwitchNote(null)).toBeNull();
 });
 
 test('orfoni sends continue at the time a limit or an API error names, and at none otherwise', () => {
