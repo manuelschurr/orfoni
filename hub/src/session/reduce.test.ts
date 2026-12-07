@@ -477,10 +477,10 @@ describe('reduce', () => {
 			expect(notices(all).at(-1)).toBe('Opus 5.5, Opus 4.8 and Fable 5.2 refused this message, so orfoni tries no other model.');
 		});
 
-		test('the refusal goes once the new model gets somewhere on the main thread, or you move on: a message, an interrupt, a new conversation, or a continue the hub could not send', () => {
+		test('the refusal goes once the new model gets somewhere on the main thread, or you move on: a message, an interrupt, Stop, a new conversation, or a continue the hub could not send', () => {
 			const gotSomewhere: SessionInput[] = [hook('tool_start', { toolUseId: 't1', name: 'Bash', input: {} }, 7), hook('stop', { lastAssistantMessage: 'Done.' }, 7)];
 			for (const input of gotSomewhere) expect(run(...switched, input).refusal).toBeNull();
-			const moves: SessionInput[] = [hook('prompt', { text: 'continue' }, 5), { kind: 'interrupted', at: 5 }, hook('session_start', { source: 'clear' }, 5, second), { kind: 'continue_dropped', note: 'orfoni could not send this message to Opus 4.8: Claude Code did not start within 30 s', at: 5 }];
+			const moves: SessionInput[] = [hook('prompt', { text: 'continue' }, 5), { kind: 'interrupted', at: 5 }, { kind: 'stopped', at: 5 }, hook('session_start', { source: 'clear' }, 5, second), { kind: 'continue_dropped', note: 'orfoni could not send this message to Opus 4.8: Claude Code did not start within 30 s', at: 5 }];
 			for (const move of moves) {
 				expect(run(started, prompted, refused(3), move).refusal).toBeNull();
 				expect(run(started, prompted, refused(3), read(OPUS_5_5, 4), move).refusal).toBeNull();

@@ -1005,6 +1005,7 @@ export class Hub {
 	private async stop(session: Session): Promise<void> {
 		await this.killTmux((name) => name === tmuxName(session.id) || name.startsWith(`${tmuxName(session.id)}-sh`));
 		this.paneExited(session);
+		this.apply(session, { kind: 'stopped', at: Date.now() });
 	}
 
 	private async remove(session: Session): Promise<void> {

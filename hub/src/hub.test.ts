@@ -2940,6 +2940,21 @@ describe('refusals', () => {
 		expect(notices(client, id).at(-1)).toBe('Fable 5.2 refused this message, so orfoni sends it to Opus 5.5.');
 	});
 
+	test('Stop while the hub starts Claude Code again on another model keeps the message from going on', async () => {
+		const client = await startHub();
+		const { id, claude } = await onOpus(client);
+		writeStat(1000, '1');
+		await refuse(id, claude, OPUS_5_5);
+		await untilRealTime(() => fake.of('killSession').length > 0);
+		await client.ok('stopSession', { sessionId: id });
+		rmSync(join(dir, 'root/proc/1000'), { recursive: true, force: true });
+		await stepUntil(() => launches().length === 2);
+		await hub.hook(id, body('SessionStart', claude, { source: 'resume' }));
+		await vi.advanceTimersByTimeAsync(600_000);
+		expect(continues()).toEqual([]);
+		expect(logs).toEqual([]);
+	});
+
 	test('a model Claude Code does not start on says so in the chat, and nothing more is sent', async () => {
 		const client = await startHub();
 		const { id, claude } = await onOpus(client);

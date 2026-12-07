@@ -68,6 +68,7 @@ export type SessionInput =
 	| { kind: 'view_changed'; viewing: boolean; at: number }
 	| { kind: 'interrupted'; at: number }
 	| { kind: 'pane_exited'; at: number }
+	| { kind: 'stopped'; at: number }
 	| { kind: 'summarized'; summary: Summary; at: number }
 	| { kind: 'memory_read'; memory: PaneMemory | null; at: number }
 	| { kind: 'status_line'; statusLine: StatusLine; at: number }
@@ -343,6 +344,9 @@ function step(model: SessionModel, input: SessionInput): SessionModel {
 			return model.state === 'offline' ? model : enter({ ...model, refusal: null }, 'idle', at);
 		case 'pane_exited':
 			return goOffline(model, at);
+		// Claude Code ends both when you stop it and when the hub starts it again on another model, and only Stop ends the switch.
+		case 'stopped':
+			return model.refusal === null ? model : { ...model, refusal: null };
 		case 'summarized':
 			return { ...model, summary: input.summary };
 		case 'memory_read':
