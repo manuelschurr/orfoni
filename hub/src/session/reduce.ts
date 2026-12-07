@@ -8,6 +8,7 @@ import type { StatusLine } from '../status-line.js';
 import type { Summary } from '../summaries.js';
 import { continueAfterError, passes } from '../limit.js';
 import { peerMessages } from '../peer-message.js';
+import { modelName, nextModel, plainModel } from '../refusal.js';
 import { taskNotice } from '../task-notification.js';
 import { sameTaskList, trackTasks, type PendingTaskCall } from './tasks.js';
 
@@ -43,9 +44,20 @@ export interface SessionModel {
 	apiError: { at: number; continueAt: number | null } | null;
 	// The continues the hub sent after a limit or an API error without Claude getting anywhere since.
 	continues: number;
+	// The message a model refused, while the hub moves it to another model. A restart forgets it, which costs at most one more round of the models.
+	refusal: Refusal | null;
 	// The hub is sending continue, so the next message is its own and not one from you.
 	continuing: boolean;
 }
+
+// A message that a model refused, from the turn that failed on it until Claude gets somewhere with it on another model. tried holds the models it has been on, the first that refused it leading.
+export type Refusal =
+	// The turn failed on invalid_request, and the hub reads the transcript to learn whether a model refused the message.
+	| { step: 'reading'; tried: string[] }
+	// The hub starts Claude Code again on the model the message goes to and sends continue.
+	| { step: 'switching'; tried: string[]; to: string }
+	// The continue went out on the last model in tried, so a further refusal moves on from there.
+	| { step: 'sent'; tried: string[] };
 
 export type SessionInput =
 	| { kind: 'hook'; event: HookEvent; at: number }
@@ -63,6 +75,7 @@ export type SessionInput =
 	| { kind: 'task_files'; claudeSessionId: ClaudeSessionId; taskList: TaskItem[]; at: number }
 	| { kind: 'permission_mode'; mode: PermissionMode; at: number }
 	| { kind: 'limit_planned'; resetsAt: number | null; continueAt: number | null; note?: string; at: number }
+	| { kind: 'refusal_read'; model: string | null; at: number }
 	| { kind: 'continuing'; at: number }
 	| { kind: 'continue_dropped'; note: string; at: number };
 
@@ -74,7 +87,7 @@ export function endsSession(event: HookEvent): boolean {
 }
 
 export function emptySession(at: number, claudeSessionId: ClaudeSessionId): SessionModel {
-	return { state: 'idle', stateSince: at, claudeSessionId, chat: [], firstPrompt: null, openRequests: [], viewing: false, chatStartedAt: null, summary: null, taskList: [], pendingTaskCalls: [], memory: null, statusLine: null, ranOn: null, activity: null, permissionMode: null, turnFrom: null, push: null, lastTurnEndedAt: null, lastViewedAt: null, lastActiveAt: at, limit: null, apiError: null, continues: 0, continuing: false };
+	return { state: 'idle', stateSince: at, claudeSessionId, chat: [], firstPrompt: null, openRequests: [], viewing: false, chatStartedAt: null, summary: null, taskList: [], pendingTaskCalls: [], memory: null, statusLine: null, ranOn: null, activity: null, permissionMode: null, turnFrom: null, push: null, lastTurnEndedAt: null, lastViewedAt: null, lastActiveAt: at, limit: null, apiError: null, continues: 0, refusal: null, continuing: false };
 }
 
 export function unread({ lastTurnEndedAt, lastViewedAt }: Pick<SessionModel, 'lastTurnEndedAt' | 'lastViewedAt'>): boolean {
@@ -129,10 +142,11 @@ function noticed(model: SessionModel, text: string, at: number): SessionModel {
 	return { ...model, chat: [...model.chat, { kind: 'notice', id: `notice-${randomUUID()}`, text, at }] };
 }
 
-// Claude Code reports a plan limit as a rate limit, and the hub then reads from the transcript when it resets. An API error that passes needs nothing read, so its continue is planned here.
+// Claude Code reports a plan limit as a rate limit, and the hub then reads from the transcript when it resets. It reports a refusal as invalid_request, which covers other errors too, so the hub reads there whether a model refused the message. An API error that passes needs nothing read, so its continue is planned here.
 function failedOn(model: SessionModel, error: string, at: number): SessionModel {
 	const limit = error === 'rate_limit' ? { at, resetsAt: null, continueAt: null } : null;
-	if (!passes(error)) return { ...model, limit, apiError: null };
+	const refusal: Refusal | null = error === 'invalid_request' ? { step: 'reading', tried: model.refusal?.tried ?? [] } : model.refusal;
+	if (!passes(error)) return { ...model, limit, apiError: null, refusal };
 	const continueAt = continueAfterError(model.continues, at);
 	const planned = { ...model, limit, apiError: { at, continueAt } };
 	return continueAt === null ? noticed(planned, `The API failed on ${model.continues} continues in a row, so orfoni sends no more. A message from you starts it again.`, at) : planned;
@@ -141,6 +155,27 @@ function failedOn(model: SessionModel, error: string, at: number): SessionModel 
 // Only a reply from the model calls a tool or ends a turn, so either shows that a continue got Claude somewhere.
 function gotSomewhere(model: SessionModel): SessionModel {
 	return model.continues === 0 ? model : { ...model, continues: 0 };
+}
+
+// Background agents keep working after the turn on the main thread failed, so only the main thread shows that the model the message went to got somewhere with it.
+function tookMessage(model: SessionModel): SessionModel {
+	return model.refusal?.step === 'sent' ? { ...model, refusal: null } : model;
+}
+
+function namesOf(models: string[]): string {
+	const names = models.map(modelName);
+	return names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : (names[0] ?? '');
+}
+
+function readRefusal(model: SessionModel, refuser: string | null, at: number): SessionModel {
+	const { refusal } = model;
+	if (refusal?.step !== 'reading') return model;
+	if (refuser === null) return { ...model, refusal: null };
+	const plain = plainModel(refuser);
+	const tried = refusal.tried.includes(plain) ? refusal.tried : [...refusal.tried, plain];
+	const to = nextModel(tried);
+	if (to === null) return noticed({ ...model, refusal: null }, `${namesOf(tried)} refused this message, so orfoni tries no other model.`, at);
+	return noticed({ ...model, refusal: { step: 'switching', tried, to } }, `${modelName(plain)} refused this message, so orfoni sends it to ${modelName(to)}.`, at);
 }
 
 function upsert<T extends ChatItem>(chat: ChatItem[], matches: (item: ChatItem) => item is T, update: (existing: T | undefined) => T): ChatItem[] {
@@ -213,15 +248,15 @@ function step(model: SessionModel, input: SessionInput): SessionModel {
 			switch (event.type) {
 				case 'session_start': {
 					const fresh = event.source === 'clear' || event.claudeSessionId !== model.claudeSessionId;
-					const next = fresh ? { ...model, claudeSessionId: event.claudeSessionId, chat: [], firstPrompt: null, summary: null, taskList: [], pendingTaskCalls: [], continues: 0 } : model;
+					const next = fresh ? { ...model, claudeSessionId: event.claudeSessionId, chat: [], firstPrompt: null, summary: null, taskList: [], pendingTaskCalls: [], continues: 0, refusal: null } : model;
 					return event.source === 'compact' ? next : enter(next, 'idle', at);
 				}
 				case 'prompt': {
 					const items = promptItems(event.text, at);
 					const yours = items[0]?.kind === 'user';
-					// A message from you after a limit starts the count of continues afresh, and the hub's own continue does not.
-					const continues = yours && !model.continuing ? 0 : model.continues;
-					return enter({ ...model, chat: [...model.chat, ...items], firstPrompt: model.firstPrompt ?? namingPrompt(items), turnFrom: yours ? 'you' : 'task', lastActiveAt: at, continues, continuing: false }, 'working', at);
+					// A message from you starts the count of continues and the models a refused message went to afresh, and the hub's own continue does not.
+					const fromYou = yours && !model.continuing;
+					return enter({ ...model, chat: [...model.chat, ...items], firstPrompt: model.firstPrompt ?? namingPrompt(items), turnFrom: yours ? 'you' : 'task', lastActiveAt: at, continues: fromYou ? 0 : model.continues, refusal: fromYou ? null : model.refusal, continuing: false }, 'working', at);
 				}
 				case 'assistant_text':
 					return {
@@ -238,7 +273,7 @@ function step(model: SessionModel, input: SessionInput): SessionModel {
 					const pushed = gotSomewhere(push?.success ? { ...model, push: { message: push.data.message, at } } : model);
 					if (event.agentId !== undefined) return pushed;
 					return {
-						...pushed,
+						...tookMessage(pushed),
 						chat: upsert(model.chat, isTool(event.toolUseId), () => ({
 							kind: 'tool',
 							toolUseId: event.toolUseId,
@@ -275,7 +310,7 @@ function step(model: SessionModel, input: SessionInput): SessionModel {
 						})),
 					};
 				case 'stop':
-					return endTurn(gotSomewhere(active(model, at)), at);
+					return endTurn(tookMessage(gotSomewhere(active(model, at))), at);
 				case 'stop_failure':
 					return enter(failedOn(noticed(active(model, at), event.lastAssistantMessage ?? event.error, at), event.error, at), 'failed', at);
 				case 'session_end':
@@ -305,7 +340,7 @@ function step(model: SessionModel, input: SessionInput): SessionModel {
 		case 'view_changed':
 			return enter({ ...model, viewing: input.viewing, lastViewedAt: at }, input.viewing && model.state === 'answered' ? 'idle' : model.state, at);
 		case 'interrupted':
-			return model.state === 'offline' ? model : enter(model, 'idle', at);
+			return model.state === 'offline' ? model : enter({ ...model, refusal: null }, 'idle', at);
 		case 'pane_exited':
 			return goOffline(model, at);
 		case 'summarized':
@@ -326,13 +361,18 @@ function step(model: SessionModel, input: SessionInput): SessionModel {
 			const planned = { ...model, limit: { ...model.limit, resetsAt: input.resetsAt, continueAt: input.continueAt } };
 			return input.note === undefined ? planned : noticed(planned, input.note, at);
 		}
+		case 'refusal_read':
+			return readRefusal(model, input.model, at);
 		case 'continuing': {
+			const { refusal } = model;
+			// A switch of model is no continue after a limit or an API error, so it counts toward neither.
+			if (refusal?.step === 'switching') return { ...model, continuing: true, refusal: { step: 'sent', tried: [...refusal.tried, refusal.to] } };
 			const counted = { ...model, continues: model.continues + 1, continuing: true };
 			if (model.limit !== null) return noticed({ ...counted, limit: { ...model.limit, continueAt: null } }, 'The limit has reset, so orfoni sends continue.', at);
 			if (model.apiError !== null) return noticed({ ...counted, apiError: { ...model.apiError, continueAt: null } }, 'orfoni sends continue after the API error.', at);
 			return model;
 		}
 		case 'continue_dropped':
-			return noticed({ ...model, continuing: false }, input.note, at);
+			return noticed({ ...model, continuing: false, refusal: null }, input.note, at);
 	}
 }

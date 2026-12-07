@@ -2829,6 +2829,132 @@ describe('API errors', () => {
 	});
 });
 
+describe('refusals', () => {
+	const OPUS_5_5 = 'claude-opus-5-5';
+	const OPUS_4_8 = 'claude-opus-4-8';
+	const FABLE = 'claude-fable-5-2';
+	const NAMES: Record<string, string> = { [OPUS_5_5]: 'Opus 5.5', [OPUS_4_8]: 'Opus 4.8', [FABLE]: 'Fable 5.2' };
+	const refusedText = (model: string) => `API Error: ${NAMES[model]} can't help with this. Start a new session to continue.`;
+	const MALFORMED = 'API Error: 400 The request was malformed.';
+	const continues = () => fake.of('submit').filter(([, text]) => text === 'continue');
+	const launches = () => fake.of('newSession').map(([, , , command]) => command as string[]);
+	const notices = (client: TestClient, id: SessionId) => client.chat(id).flatMap((item) => (item.kind === 'notice' ? [item.text] : []));
+	const failedNotices = (client: TestClient) => client.messages.filter((message) => message.type === 'notice' && message.kind === 'failed');
+
+	// The transcript ends on the entries Claude Code 2.1.337 writes for a message a model refused, or for another request the API turned away when no model is named.
+	function refusalTranscript(claude: ClaudeSessionId, model: string | null): string {
+		const path = join(dir, 'transcripts', `${claude}.jsonl`);
+		mkdirSync(join(dir, 'transcripts'), { recursive: true });
+		const prompt = { type: 'user', isSidechain: false, message: { role: 'user', content: 'Write the report' } };
+		const refused = model === null ? [] : [{ type: 'system', subtype: 'model_refusal_no_fallback', isSidechain: false, level: 'warning', originalModel: model, apiRefusalCategory: 'general_harms' }];
+		const failed = { type: 'assistant', isSidechain: false, message: { model: '<synthetic>', role: 'assistant', stop_reason: model === null ? 'stop_sequence' : 'refusal', content: [{ type: 'text', text: model === null ? MALFORMED : refusedText(model) }] }, error: 'invalid_request', isApiErrorMessage: true, ...(model === null ? {} : { refusingModel: model }) };
+		const entries = [prompt, ...refused, failed, { type: 'last-prompt', lastPrompt: 'Write the report' }];
+		writeFileSync(path, entries.map((entry) => `${JSON.stringify(entry)}\n`).join(''));
+		return path;
+	}
+
+	async function onOpus(client: TestClient) {
+		transcript = recordedConversation();
+		const session = await ready(client);
+		hub.status(session.id, JSON.stringify({ model: { id: OPUS_5_5, display_name: 'Opus 5.5' }, effort: { level: 'high' } }));
+		await hub.hook(session.id, body('UserPromptSubmit', session.claude, { prompt: 'Write the report' }));
+		return session;
+	}
+
+	async function refuse(id: SessionId, claude: ClaudeSessionId, model: string | null): Promise<void> {
+		await hub.hook(id, body('StopFailure-docs-example', claude, { error: 'invalid_request', last_assistant_message: model === null ? MALFORMED : refusedText(model), transcript_path: refusalTranscript(claude, model) }));
+	}
+
+	// Claude Code starts again on the conversation, and the hub types continue once it takes input.
+	async function takeContinue(id: SessionId, claude: ClaudeSessionId, sent: number): Promise<void> {
+		await hub.hook(id, body('SessionStart', claude, { source: 'resume' }));
+		await vi.advanceTimersByTimeAsync(2000);
+		await untilRealTime(() => continues().length === sent);
+		await hub.hook(id, body('UserPromptSubmit', claude, { prompt: 'continue' }));
+	}
+
+	test('a message Opus 5.5 refused goes on with Opus 4.8 on the same conversation, which gets continue, with a notice in the chat and none that the session failed', async () => {
+		const client = await startHub();
+		const { id, claude, settings } = await onOpus(client);
+		await refuse(id, claude, OPUS_5_5);
+		await untilRealTime(() => launches().length === 2);
+		expect(fake.of('killSession')).toEqual([[`orfoni-${id}`]]);
+		expect(launches()[1]).toEqual(['claude', `--resume=${claude}`, '--settings', settings, '--model', OPUS_4_8, '--effort', 'high', '--permission-mode', 'default']);
+		expect(notices(client, id)).toEqual([refusedText(OPUS_5_5), 'Opus 5.5 refused this message, so orfoni sends it to Opus 4.8.']);
+		await takeContinue(id, claude, 1);
+		expect(continues()).toEqual([[`orfoni-${id}`, 'continue']]);
+		expect(client.session(id)).toMatchObject({ state: 'working', limit: null, apiError: null });
+		expect(client.chat(id).at(-1)).toMatchObject({ kind: 'user', text: 'continue' });
+		expect(failedNotices(client)).toEqual([]);
+		expect(logs).toEqual([]);
+	});
+
+	test('a further refusal moves the message on to Fable, and once Fable refuses it too nothing starts again, the chat says so, and the apps hear the session failed', async () => {
+		const client = await startHub();
+		const { id, claude } = await onOpus(client);
+		await refuse(id, claude, OPUS_5_5);
+		await untilRealTime(() => launches().length === 2);
+		await takeContinue(id, claude, 1);
+		await refuse(id, claude, OPUS_4_8);
+		await untilRealTime(() => launches().length === 3);
+		expect(launches()[2]).toContain(FABLE);
+		expect(notices(client, id).at(-1)).toBe('Opus 4.8 refused this message, so orfoni sends it to Fable 5.2.');
+		await takeContinue(id, claude, 2);
+		expect(failedNotices(client)).toEqual([]);
+
+		await refuse(id, claude, FABLE);
+		await untilRealTime(() => failedNotices(client).length === 1);
+		expect(notices(client, id).at(-1)).toBe('Opus 5.5, Opus 4.8 and Fable 5.2 refused this message, so orfoni tries no other model.');
+		expect(client.session(id)).toMatchObject({ state: 'failed' });
+		await vi.advanceTimersByTimeAsync(600_000);
+		expect(launches()).toHaveLength(3);
+		expect(continues()).toHaveLength(2);
+		expect(logs).toEqual([]);
+	});
+
+	test('a turn that failed on invalid_request without a refusal starts nothing again and tells the apps the session failed', async () => {
+		const client = await startHub();
+		const { id, claude } = await onOpus(client);
+		await refuse(id, claude, null);
+		await untilRealTime(() => failedNotices(client).length === 1);
+		expect(notices(client, id)).toEqual([MALFORMED]);
+		await vi.advanceTimersByTimeAsync(600_000);
+		expect(launches()).toHaveLength(1);
+		expect(continues()).toEqual([]);
+	});
+
+	test('a message from you after a switch starts the models afresh, so a refusal after it can go back to the model that refused first', async () => {
+		const client = await startHub();
+		const { id, claude } = await onOpus(client);
+		await refuse(id, claude, OPUS_5_5);
+		await untilRealTime(() => launches().length === 2);
+		await takeContinue(id, claude, 1);
+		await hub.hook(id, body('Stop', claude));
+		await hub.hook(id, body('UserPromptSubmit', claude, { prompt: 'Now write the summary' }));
+		await refuse(id, claude, OPUS_4_8);
+		await untilRealTime(() => launches().length === 3);
+		await takeContinue(id, claude, 2);
+		await refuse(id, claude, FABLE);
+		await untilRealTime(() => launches().length === 4);
+		expect(launches()[3]).toContain(OPUS_5_5);
+		expect(notices(client, id).at(-1)).toBe('Fable 5.2 refused this message, so orfoni sends it to Opus 5.5.');
+	});
+
+	test('a model Claude Code does not start on says so in the chat, and nothing more is sent', async () => {
+		const client = await startHub();
+		const { id, claude } = await onOpus(client);
+		await refuse(id, claude, OPUS_5_5);
+		await untilRealTime(() => launches().length === 2);
+		await step(31_000);
+		await untilRealTime(() => notices(client, id).length === 3);
+		expect(notices(client, id).at(-1)).toBe('orfoni could not send this message to Opus 4.8: Claude Code did not start within 30 s');
+		expect(logs).toEqual([`orfoni-hub: moving the refused message of session ${id} to ${OPUS_4_8} failed: Claude Code did not start within 30 s`]);
+		await vi.advanceTimersByTimeAsync(600_000);
+		expect(continues()).toEqual([]);
+		expect(launches()).toHaveLength(2);
+	});
+});
+
 describe('window start', () => {
 	const MINUTE = 60_000;
 	const HOUR = 60 * MINUTE;

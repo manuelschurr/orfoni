@@ -1,7 +1,7 @@
 import { open } from 'node:fs/promises';
 import { z } from 'zod';
 
-// What the hub types into a session once the limit it ran into has reset.
+// What the hub types into a session to go on from a turn that failed.
 export const CONTINUE_TEXT = 'continue';
 // A message sent on the second a limit resets can still be refused, so the hub waits a minute past it.
 const RESET_MARGIN_MS = 60_000;

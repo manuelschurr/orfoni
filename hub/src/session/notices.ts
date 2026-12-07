@@ -8,16 +8,20 @@ const said: Record<Exclude<NoticeKind, 'push'>, string> = {
 	failed: 'Claude stopped with an error',
 };
 
+// orfoni goes on by itself from a failure it plans a continue or a switch of model for, or is sending one.
+function goesOn(model: SessionModel): boolean {
+	return model.continuing || (model.apiError?.continueAt ?? null) !== null || model.refusal?.step === 'reading' || model.refusal?.step === 'switching';
+}
+
 function stateNews(before: SessionModel, after: SessionModel): Exclude<NoticeKind, 'push'> | null {
+	// A failure that orfoni goes on from needs nothing from you until orfoni gives up, which it may do after the failure, once it has read the transcript.
+	if (after.state === 'failed') return !goesOn(after) && (before.state !== 'failed' || goesOn(before)) ? 'failed' : null;
 	if (before.state === after.state) return null;
 	switch (after.state) {
 		case 'needs_approval':
 			return 'approval';
 		case 'needs_answer':
 			return 'question';
-		// A failure that orfoni sends continue after needs nothing from you until orfoni gives up.
-		case 'failed':
-			return (after.apiError?.continueAt ?? null) === null ? 'failed' : null;
 		// Claude Code's own signal that you should hear about a turn a background task started is a push, so its end is not news by itself.
 		case 'idle':
 		case 'answered':

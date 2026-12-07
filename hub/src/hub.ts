@@ -43,6 +43,7 @@ import { CONTINUE_TEXT, continueAt, failedTurn, MAX_CONTINUES, type FailedTurn }
 import { paneMemory, scopeMemory, serverMemory, systemMemory, type ScopeMemory } from './memory.js';
 import { Registry, type OtherProcess } from './others.js';
 import { PlanUsage } from './plan-usage.js';
+import { modelName } from './refusal.js';
 import { PendingRequests, RequestError, type HookResponse } from './requests.js';
 import { sentCall } from './send-user-file.js';
 import { SentCopies } from './sent-copies.js';
@@ -84,8 +85,8 @@ const REGISTRY_CHECK_INTERVAL_MS = 5_000;
 const LIMIT_CHECK_INTERVAL_MS = 5_000;
 const WINDOW_CHECK_INTERVAL_MS = 30_000;
 // Claude Code writes a failed turn's entry before it runs the hook, and the tries cover a write that reaches the file a moment later.
-const LIMIT_READ_TRIES = 5;
-const LIMIT_READ_WAIT_MS = 400;
+const FAILURE_READ_TRIES = 5;
+const FAILURE_READ_WAIT_MS = 400;
 const EXIT_TIMEOUT_MS = 10_000;
 const EXIT_CHECK_INTERVAL_MS = 100;
 // Claude Code draws a request's dialog as it runs the hook, and the next one once the hook's answer has closed the one before.
@@ -735,7 +736,7 @@ export class Hub {
 	}
 
 	// /model and /effort typed into Claude Code also become the defaults of every new session and can stop at a dialog orfoni cannot see, so a session changes model or effort by resuming its conversation on the flags.
-	private async relaunch(session: Session, { model, effort, permissionMode }: Extract<ClientRequest, { method: 'relaunchSession' }>): Promise<{ session: SessionSummary }> {
+	private async relaunch(session: Session, { model, effort, permissionMode }: ClaudeSettings): Promise<{ session: SessionSummary }> {
 		if (model === undefined && effort === undefined && permissionMode === undefined) throw new HubError('bad_message', 'relaunchSession needs a model, an effort, or a permission mode');
 		if (!RELAUNCHABLE.has(session.model.state)) throw new HubError('not_ready', `session ${session.id} is ${session.model.state}`);
 		const settings = reportedSettings(session, { model, effort, permissionMode });
@@ -1207,21 +1208,43 @@ export class Hub {
 		return this.automation();
 	}
 
-	// Claude Code names the reset time of the limit a turn ran into only in the transcript.
-	private async readLimit(session: Session, { transcriptPath, claudeSessionId }: StopFailure): Promise<void> {
-		const { limit } = session.model;
+	// Claude Code names the reset time of the limit a turn ran into, and the model that refused a message, only in the transcript.
+	private async readFailure(session: Session, { transcriptPath, claudeSessionId }: StopFailure): Promise<void> {
+		const { limit, refusal } = session.model;
 		let turn: FailedTurn | undefined;
 		// The hook names the file, which is the session's own when it is named after its conversation.
 		if (transcriptPath !== null && basename(transcriptPath) === `${claudeSessionId}.jsonl`) {
-			for (let tries = 0; tries < LIMIT_READ_TRIES && turn === undefined; tries++) {
-				if (tries > 0) await delay(LIMIT_READ_WAIT_MS);
+			for (let tries = 0; tries < FAILURE_READ_TRIES && turn === undefined; tries++) {
+				if (tries > 0) await delay(FAILURE_READ_WAIT_MS);
 				turn = await failedTurn(transcriptPath);
 			}
 		}
+		if (this.sessions.get(session.id) !== session) return;
 		// A turn started since then, and what that one runs into is read on its own.
-		if (limit === null || session.model.limit !== limit || this.sessions.get(session.id) !== session) return;
-		if (turn === undefined) this.options.log(`orfoni-hub: session ${session.id} ran into a rate limit, and its transcript does not say when that resets, so orfoni sends it no continue`);
-		this.planContinue(session, turn?.kind === 'limit' ? turn.resetsAt : null);
+		if (limit !== null && session.model.limit === limit) {
+			if (turn === undefined) this.options.log(`orfoni-hub: session ${session.id} ran into a rate limit, and its transcript does not say when that resets, so orfoni sends it no continue`);
+			this.planContinue(session, turn?.kind === 'limit' ? turn.resetsAt : null);
+		}
+		if (refusal?.step === 'reading' && session.model.refusal === refusal) {
+			this.apply(session, { kind: 'refusal_read', model: turn?.kind === 'refusal' ? turn.model : null, at: Date.now() });
+			await this.switchModel(session);
+		}
+	}
+
+	// A refused message goes on to the next model with the conversation as it stands, as it does when you switch with /model and write continue. Unlike after an outage, there is nothing to wait for.
+	private async switchModel(session: Session): Promise<void> {
+		const { refusal } = session.model;
+		if (refusal?.step !== 'switching') return;
+		try {
+			await this.relaunch(session, { model: refusal.to });
+			// You wrote or stopped Claude meanwhile.
+			if (session.model.refusal !== refusal || this.sessions.get(session.id) !== session) return;
+			this.apply(session, { kind: 'continuing', at: Date.now() });
+			await this.send(session, CONTINUE_TEXT);
+		} catch (error) {
+			this.options.log(`orfoni-hub: moving the refused message of session ${session.id} to ${refusal.to} failed: ${(error as Error).message}`);
+			if (this.sessions.get(session.id) === session) this.apply(session, { kind: 'continue_dropped', note: `orfoni could not send this message to ${modelName(refusal.to)}: ${(error as Error).message}`, at: Date.now() });
+		}
 	}
 
 	private planContinue(session: Session, resetsAt: number | null): void {
@@ -1314,7 +1337,7 @@ export class Hub {
 		for (const requestId of this.requests.observe(session.id, event)) this.apply(session, { kind: 'request_closed', requestId, outcome: 'withdrawn', at });
 		this.apply(session, { kind: 'hook', event, at });
 		if (readsTasks(event)) void this.readTasks(session);
-		if (event.type === 'stop_failure' && session.model.limit !== null) void this.readLimit(session, event);
+		if (event.type === 'stop_failure' && (session.model.limit !== null || session.model.refusal?.step === 'reading')) void this.readFailure(session, event);
 		if (event.type === 'session_start' && session.claude.kind === 'launching') session.claude = { kind: 'running', inputReadyAt: at + INPUT_READY_DELAY_MS };
 		if (endsSession(event)) session.claude = { kind: 'exited' };
 		void this.tellName(session);
