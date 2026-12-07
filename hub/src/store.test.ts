@@ -29,6 +29,7 @@ const state: HubState = {
 			limit: { at: 1420, resetsAt: 9000, continueAt: 9060 },
 			apiError: null,
 			firstPrompt: null,
+			modelSwitch: { refusedBy: ['claude-opus-5-5'], to: 'claude-opus-4-8' },
 		},
 		{
 			id: SessionId.parse('s-2'),
@@ -44,6 +45,7 @@ const state: HubState = {
 			limit: null,
 			apiError: { at: 2100, continueAt: 2130 },
 			firstPrompt: 'Tidy the notes in b',
+			modelSwitch: null,
 		},
 	],
 	summaries: { day: '2026-10-27', requests: 12, spentUsd: 0.0042 },
@@ -117,7 +119,7 @@ describe('store', () => {
 		const loaded = await loadState(path, (line) => logged.push(line));
 		expect(loaded).toEqual({
 			version: 3,
-			sessions: milestone1.sessions.map((session) => ({ ...session, summary: null, taskList: [], lastTurnEndedAt: null, lastViewedAt: null, lastActiveAt: null, limit: null, apiError: null, firstPrompt: null })),
+			sessions: milestone1.sessions.map((session) => ({ ...session, summary: null, taskList: [], lastTurnEndedAt: null, lastViewedAt: null, lastActiveAt: null, limit: null, apiError: null, firstPrompt: null, modelSwitch: null })),
 			summaries: null,
 			plan,
 		});
@@ -146,8 +148,9 @@ describe('store', () => {
 					limit: null,
 					apiError: null,
 					firstPrompt: null,
+					modelSwitch: null,
 				},
-				{ ...second, taskList: [], lastActiveAt: null, limit: null, apiError: null, firstPrompt: null },
+				{ ...second, taskList: [], lastActiveAt: null, limit: null, apiError: null, firstPrompt: null, modelSwitch: null },
 			],
 			summaries: beforeTaskLists.summaries,
 			plan,
@@ -189,6 +192,14 @@ describe('store', () => {
 		writeFileSync(path, JSON.stringify({ ...state, sessions: state.sessions.map(({ firstPrompt: _, ...session }) => session) }));
 		const logged: string[] = [];
 		expect(await loadState(path, (line) => logged.push(line))).toEqual({ ...state, sessions: state.sessions.map((session) => ({ ...session, firstPrompt: null })) });
+		expect(logged).toEqual([]);
+	});
+
+	test('a version 3 file from before the switch of model after a refusal loads with no session that moved, without a migration', async () => {
+		const path = join(scratch(), 'state.json');
+		writeFileSync(path, JSON.stringify({ ...state, sessions: state.sessions.map(({ modelSwitch: _, ...session }) => session) }));
+		const logged: string[] = [];
+		expect(await loadState(path, (line) => logged.push(line))).toEqual({ ...state, sessions: state.sessions.map((session) => ({ ...session, modelSwitch: null })) });
 		expect(logged).toEqual([]);
 	});
 

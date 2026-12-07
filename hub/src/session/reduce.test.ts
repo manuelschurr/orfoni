@@ -497,6 +497,26 @@ describe('reduce', () => {
 			expect(relaunched).toMatchObject({ state: 'idle', refusal: { step: 'switching', tried: [OPUS_5_5], to: OPUS_4_8 } });
 			expect(run(...switched, hook('stop_failure', { error: 'server_error', lastAssistantMessage: null, transcriptPath: null }, 7)).refusal).toMatchObject({ step: 'sent' });
 		});
+
+		const onModel = (id: string, at: number): SessionInput => ({ kind: 'status_line', statusLine: { model: { id, name: id }, effort: 'high', context: null, plan: null }, at });
+
+		test('the session says which models refused and where it went once the hub sends the continue on the new model, and not before', () => {
+			expect(run(started, prompted, refused(3), read(OPUS_5_5, 4)).modelSwitch).toBeNull();
+			expect(run(started, prompted, refused(3), read(OPUS_5_5, 4), continuing(5)).modelSwitch).toEqual({ refusedBy: [OPUS_5_5], to: OPUS_4_8 });
+			expect(run(...switched, refused(7), read(OPUS_4_8, 8), continuing(9)).modelSwitch).toEqual({ refusedBy: [OPUS_5_5, OPUS_4_8], to: FABLE });
+		});
+
+		test('the switch stands while the session runs on the model it went to: through Claude Code ending, a message from you, Stop, the end of the round, and status lines of that model', () => {
+			const stays: SessionInput[] = [{ kind: 'pane_exited', at: 7 }, hook('prompt', { text: 'Now write the summary' }, 7), { kind: 'stopped', at: 7 }, hook('stop', { lastAssistantMessage: 'Done.' }, 7), onModel(OPUS_4_8, 7), onModel(`${OPUS_4_8}[1m]`, 7)];
+			for (const input of stays) expect(run(...switched, input).modelSwitch).toEqual({ refusedBy: [OPUS_5_5], to: OPUS_4_8 });
+		});
+
+		test('the switch ends once the session runs on another model or starts a new conversation', () => {
+			expect(run(...switched, onModel(OPUS_4_8, 7), onModel('claude-sonnet-4-6', 8)).modelSwitch).toBeNull();
+			expect(run(...switched, onModel(OPUS_5_5, 7)).modelSwitch).toBeNull();
+			expect(run(...switched, hook('session_start', { source: 'clear' }, 7, second)).modelSwitch).toBeNull();
+			expect(run(...switched, hook('session_start', { source: 'resume' }, 7)).modelSwitch).toEqual({ refusedBy: [OPUS_5_5], to: OPUS_4_8 });
+		});
 	});
 
 	test('a prompt after a failure starts working again', () => {

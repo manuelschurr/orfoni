@@ -233,11 +233,11 @@ function reportedSettings(session: Session, { model, effort, permissionMode }: C
 
 function summary(session: Session): SessionSummary {
 	const { id, projectDir, title, model } = session;
-	return { id, projectDir, title, firstPrompt: model.firstPrompt, claudeSessionId: model.claudeSessionId, state: model.state, stateSince: model.stateSince, lastActiveAt: model.lastActiveAt, summary: model.summary, tasks: taskProgress(model), memory: model.memory, model: model.statusLine?.model ?? null, effort: model.statusLine?.effort ?? null, taskList: model.taskList.length === 0 ? null : model.taskList, activity: model.activity, permissionMode: model.permissionMode, context: model.statusLine?.context ?? null, turnFrom: model.turnFrom, push: model.push, limit: model.limit && { resetsAt: model.limit.resetsAt, continuesAt: model.limit.continueAt }, apiError: model.apiError && { continuesAt: model.apiError.continueAt } };
+	return { id, projectDir, title, firstPrompt: model.firstPrompt, claudeSessionId: model.claudeSessionId, state: model.state, stateSince: model.stateSince, lastActiveAt: model.lastActiveAt, summary: model.summary, tasks: taskProgress(model), memory: model.memory, model: model.statusLine?.model ?? null, effort: model.statusLine?.effort ?? null, taskList: model.taskList.length === 0 ? null : model.taskList, activity: model.activity, permissionMode: model.permissionMode, context: model.statusLine?.context ?? null, turnFrom: model.turnFrom, push: model.push, limit: model.limit && { resetsAt: model.limit.resetsAt, continuesAt: model.limit.continueAt }, apiError: model.apiError && { continuesAt: model.apiError.continueAt }, modelSwitch: model.modelSwitch };
 }
 
-const SHOWN = ['state', 'firstPrompt', 'lastActiveAt', 'claudeSessionId', 'summary', 'taskList', 'memory', 'statusLine', 'activity', 'permissionMode', 'turnFrom', 'push', 'limit', 'apiError'] as const satisfies (keyof SessionModel)[];
-const STORED = ['claudeSessionId', 'firstPrompt', 'summary', 'taskList', 'lastTurnEndedAt', 'lastViewedAt', 'lastActiveAt', 'limit', 'apiError'] as const satisfies (keyof SessionModel)[];
+const SHOWN = ['state', 'firstPrompt', 'lastActiveAt', 'claudeSessionId', 'summary', 'taskList', 'memory', 'statusLine', 'activity', 'permissionMode', 'turnFrom', 'push', 'limit', 'apiError', 'modelSwitch'] as const satisfies (keyof SessionModel)[];
+const STORED = ['claudeSessionId', 'firstPrompt', 'summary', 'taskList', 'lastTurnEndedAt', 'lastViewedAt', 'lastActiveAt', 'limit', 'apiError', 'modelSwitch'] as const satisfies (keyof SessionModel)[];
 
 function changed(fields: readonly (keyof SessionModel)[], before: SessionModel, after: SessionModel): boolean {
 	return fields.some((field) => before[field] !== after[field]);
@@ -420,9 +420,9 @@ export class Hub {
 		const taskFiles = await Promise.all(state.sessions.map((stored) => readTaskFiles(options.claudeTasksDir, stored.claudeSessionId)));
 		const firstPrompts = await Promise.all(state.sessions.map((stored) => firstPromptAfterRestart(options, stored)));
 		const now = Date.now();
-		state.sessions.forEach(({ id, projectDir, title, claudeSessionId, createdAt, summary, taskList, lastViewedAt }, index) => {
+		state.sessions.forEach(({ id, projectDir, title, claudeSessionId, createdAt, summary, taskList, lastViewedAt, modelSwitch }, index) => {
 			const { state: kind, lastTurnEndedAt, lastActiveAt, halt } = restored[index] ?? { state: 'offline', lastTurnEndedAt: null, lastActiveAt: createdAt, halt: NO_HALT };
-			const model: SessionModel = { ...emptySession(now, claudeSessionId), firstPrompt: firstPrompts[index] ?? null, summary, taskList: taskFiles[index] ?? taskList, lastTurnEndedAt, lastViewedAt, lastActiveAt, state: kind, ...halt };
+			const model: SessionModel = { ...emptySession(now, claudeSessionId), firstPrompt: firstPrompts[index] ?? null, summary, taskList: taskFiles[index] ?? taskList, lastTurnEndedAt, lastViewedAt, lastActiveAt, modelSwitch, state: kind, ...halt };
 			const claude: ClaudeProcess = model.state === 'offline' ? { kind: 'exited' } : { kind: 'running', inputReadyAt: 0 };
 			hub.sessions.set(id, { id, projectDir, title, createdAt, model, claude });
 		});
@@ -1396,6 +1396,7 @@ export class Hub {
 						lastActiveAt: model.lastActiveAt,
 						limit: model.limit,
 						apiError: model.apiError,
+						modelSwitch: model.modelSwitch,
 					})),
 					summaries: this.summarizer.budget,
 					plan: { ...this.planSettings, lastWindowStart: this.lastWindowStart },

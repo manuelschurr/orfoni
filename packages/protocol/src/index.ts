@@ -54,6 +54,8 @@ export const SessionSummary = z.object({
 	limit: z.object({ resetsAt: z.number().nullable(), continuesAt: z.number().nullable() }).nullable().default(null),
 	// The API error the session's last turn ended on, such as a connection lost mid-response, while it stands where that left it, and when the hub sends continue, null once it sends no more. Only errors a continue gets past count, and an older hub reports none.
 	apiError: z.object({ continuesAt: z.number().nullable() }).nullable().default(null),
+	// The models that refused a message in this session and the model orfoni moved it to, while it runs on that one. An older hub reports none.
+	modelSwitch: z.object({ refusedBy: z.array(z.string()), to: z.string() }).nullable().default(null),
 });
 export type SessionSummary = z.infer<typeof SessionSummary>;
 

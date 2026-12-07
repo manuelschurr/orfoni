@@ -199,7 +199,7 @@ describe('milestone 3 fields', () => {
 
 	test('a session summary from an older hub gets null summary, tasks, and memory', () => {
 		const message = parseHubMessage(JSON.stringify({ type: 'sessionUpdated', session: base }));
-		expect(message).toEqual({ type: 'sessionUpdated', session: { ...base, firstPrompt: null, lastActiveAt: null, summary: null, tasks: null, memory: null, model: null, effort: null, taskList: null, activity: null, permissionMode: null, context: null, turnFrom: null, push: null, limit: null, apiError: null } });
+		expect(message).toEqual({ type: 'sessionUpdated', session: { ...base, firstPrompt: null, lastActiveAt: null, summary: null, tasks: null, memory: null, model: null, effort: null, taskList: null, activity: null, permissionMode: null, context: null, turnFrom: null, push: null, limit: null, apiError: null, modelSwitch: null } });
 	});
 
 	test('a session summary carries its summary, task progress, and memory', () => {
@@ -220,6 +220,7 @@ describe('milestone 3 fields', () => {
 			push: { message: 'Flashing done, node 5 failed.', at: 3 },
 			limit: { resetsAt: 1794268800000, continuesAt: null },
 			apiError: { continuesAt: 1794268830000 },
+			modelSwitch: { refusedBy: ['claude-opus-5-5'], to: 'claude-opus-4-8' },
 		};
 		expect(parseHubMessage(JSON.stringify({ type: 'sessionUpdated', session }))).toEqual({ type: 'sessionUpdated', session });
 	});
@@ -319,6 +320,13 @@ describe('model and effort', () => {
 	test('a running session changes its model or effort by relaunching', () => {
 		expect(parseClientRequest('{"id":10,"method":"relaunchSession","sessionId":"s1","model":"sonnet"}')).toEqual({ id: 10, method: 'relaunchSession', sessionId: 's1', model: 'sonnet' });
 		expect(parseClientRequest('{"id":11,"method":"relaunchSession","sessionId":"s1","effort":"high"}')).toMatchObject({ effort: 'high' });
+	});
+
+	test('a session orfoni moved to another model after a refusal says which models refused and where it went, and one from an older hub says nothing of it', () => {
+		const session = { id: 's1', projectDir: '/p', title: null, claudeSessionId: null, state: 'working', stateSince: 1 };
+		expect(SessionSummary.parse(session).modelSwitch).toBeNull();
+		const modelSwitch = { refusedBy: ['claude-opus-5-5', 'claude-opus-4-8'], to: 'claude-fable-5-2' };
+		expect(SessionSummary.parse({ ...session, modelSwitch }).modelSwitch).toEqual(modelSwitch);
 	});
 
 	test('a model is named the way people do, and an ID of another shape stays as it is', () => {

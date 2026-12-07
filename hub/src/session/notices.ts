@@ -1,4 +1,4 @@
-import type { NoticeKind } from '@orfoni/protocol';
+import { modelName, modelNames, type NoticeKind } from '@orfoni/protocol';
 import type { SessionModel } from './reduce.js';
 
 const said: Record<Exclude<NoticeKind, 'push'>, string> = {
@@ -31,11 +31,18 @@ function stateNews(before: SessionModel, after: SessionModel): Exclude<NoticeKin
 	}
 }
 
-// What a step of a session tells a person following it: a session that waits on them, has answered, or failed, and what Claude pushed to them.
+// A phone shows the model of a session only under More, so a session orfoni moved to another model would otherwise go on there unnoticed. The installed apps refuse a kind of notice they do not know, so it goes out as a push, the kind for something you should hear about.
+function switchNews(before: SessionModel, after: SessionModel, folder: string): { kind: NoticeKind; body: string }[] {
+	const { modelSwitch } = after;
+	if (modelSwitch === null || modelSwitch === before.modelSwitch) return [];
+	return [{ kind: 'push', body: `${modelNames(modelSwitch.refusedBy)} refused a message in ${folder}, so orfoni moved the session to ${modelName(modelSwitch.to)}` }];
+}
+
+// What a step of a session tells a person following it: a session that waits on them, has answered, or failed, that orfoni moved it to another model, and what Claude pushed to them.
 export function noticesOf(before: SessionModel, after: SessionModel, folder: string): { kind: NoticeKind; body: string }[] {
 	const kind = stateNews(before, after);
 	const pushed = after.push !== null && after.push !== before.push ? [{ kind: 'push' as const, body: after.push.message }] : [];
-	return [...(kind ? [{ kind, body: `${said[kind]} in ${folder}` }] : []), ...pushed];
+	return [...(kind ? [{ kind, body: `${said[kind]} in ${folder}` }] : []), ...switchNews(before, after, folder), ...pushed];
 }
 
 // The name the session list shows: the title, or else the first message that is not a command.

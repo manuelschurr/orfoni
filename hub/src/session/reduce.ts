@@ -46,6 +46,8 @@ export interface SessionModel {
 	continues: number;
 	// The message a model refused, while the hub moves it to another model. A restart forgets it, which costs at most one more round of the models.
 	refusal: Refusal | null;
+	// The models that refused a message and the model orfoni moved the session to, while it runs on that one, which a restart keeps.
+	modelSwitch: { refusedBy: string[]; to: string } | null;
 	// The hub is sending continue, so the next message is its own and not one from you.
 	continuing: boolean;
 }
@@ -88,7 +90,7 @@ export function endsSession(event: HookEvent): boolean {
 }
 
 export function emptySession(at: number, claudeSessionId: ClaudeSessionId): SessionModel {
-	return { state: 'idle', stateSince: at, claudeSessionId, chat: [], firstPrompt: null, openRequests: [], viewing: false, chatStartedAt: null, summary: null, taskList: [], pendingTaskCalls: [], memory: null, statusLine: null, ranOn: null, activity: null, permissionMode: null, turnFrom: null, push: null, lastTurnEndedAt: null, lastViewedAt: null, lastActiveAt: at, limit: null, apiError: null, continues: 0, refusal: null, continuing: false };
+	return { state: 'idle', stateSince: at, claudeSessionId, chat: [], firstPrompt: null, openRequests: [], viewing: false, chatStartedAt: null, summary: null, taskList: [], pendingTaskCalls: [], memory: null, statusLine: null, ranOn: null, activity: null, permissionMode: null, turnFrom: null, push: null, lastTurnEndedAt: null, lastViewedAt: null, lastActiveAt: at, limit: null, apiError: null, continues: 0, refusal: null, modelSwitch: null, continuing: false };
 }
 
 export function unread({ lastTurnEndedAt, lastViewedAt }: Pick<SessionModel, 'lastTurnEndedAt' | 'lastViewedAt'>): boolean {
@@ -129,6 +131,11 @@ function readStatusLine(model: SessionModel, statusLine: StatusLine): SessionMod
 	// The plan usage is the account's, which the hub keeps apart, so it alone changes no session.
 	const same = kept !== null && kept.model.id === statusLine.model.id && kept.model.name === statusLine.model.name && kept.effort === statusLine.effort && kept.context === statusLine.context;
 	return same ? model : { ...model, statusLine, ranOn: statusLine };
+}
+
+// The session runs on another model than orfoni moved it to once you pick one, type /model, or Claude Code falls back to one by itself.
+function leftSwitch(model: SessionModel, statusLine: StatusLine): SessionModel {
+	return model.modelSwitch !== null && plainModel(statusLine.model.id) !== model.modelSwitch.to ? { ...model, modelSwitch: null } : model;
 }
 
 function active(model: SessionModel, at: number): SessionModel {
@@ -244,7 +251,7 @@ function step(model: SessionModel, input: SessionInput): SessionModel {
 			switch (event.type) {
 				case 'session_start': {
 					const fresh = event.source === 'clear' || event.claudeSessionId !== model.claudeSessionId;
-					const next = fresh ? { ...model, claudeSessionId: event.claudeSessionId, chat: [], firstPrompt: null, summary: null, taskList: [], pendingTaskCalls: [], continues: 0, refusal: null } : model;
+					const next = fresh ? { ...model, claudeSessionId: event.claudeSessionId, chat: [], firstPrompt: null, summary: null, taskList: [], pendingTaskCalls: [], continues: 0, refusal: null, modelSwitch: null } : model;
 					return event.source === 'compact' ? next : enter(next, 'idle', at);
 				}
 				case 'prompt': {
@@ -347,7 +354,7 @@ function step(model: SessionModel, input: SessionInput): SessionModel {
 		case 'memory_read':
 			return readMemory(model, input.memory, at);
 		case 'status_line':
-			return readStatusLine(model, input.statusLine);
+			return leftSwitch(readStatusLine(model, input.statusLine), input.statusLine);
 		case 'activity':
 			return JSON.stringify(input.activity) === JSON.stringify(model.activity) ? model : { ...model, activity: input.activity };
 		// A read that started before /clear names the conversation that ended.
@@ -364,8 +371,8 @@ function step(model: SessionModel, input: SessionInput): SessionModel {
 			return readRefusal(model, input.model, at);
 		case 'continuing': {
 			const { refusal } = model;
-			// A switch of model is no continue after a limit or an API error, so it counts toward neither.
-			if (refusal?.step === 'switching') return { ...model, continuing: true, refusal: { step: 'sent', tried: [...refusal.tried, refusal.to] } };
+			// A switch of model is no continue after a limit or an API error, so it counts toward neither. The old Claude Code has ended by now, so no status line of its own can end the switch.
+			if (refusal?.step === 'switching') return { ...model, continuing: true, refusal: { step: 'sent', tried: [...refusal.tried, refusal.to] }, modelSwitch: { refusedBy: refusal.tried, to: refusal.to } };
 			const counted = { ...model, continues: model.continues + 1, continuing: true };
 			if (model.limit !== null) return noticed({ ...counted, limit: { ...model.limit, continueAt: null } }, 'The limit has reset, so orfoni sends continue.', at);
 			if (model.apiError !== null) return noticed({ ...counted, apiError: { ...model.apiError, continueAt: null } }, 'orfoni sends continue after the API error.', at);

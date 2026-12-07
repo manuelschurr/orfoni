@@ -330,7 +330,7 @@ describe('startSession', () => {
 		]);
 		expect(JSON.parse(readFileSync(settings, 'utf8'))).toEqual(hookSettings(SOCKET, null, join(dir, 'uploads')));
 		expect(started).toEqual({
-			session: { id, projectDir: PROJECT, title: 'Notes', firstPrompt: null, claudeSessionId: claude, state: 'idle', stateSince: T0, lastActiveAt: T0, summary: null, tasks: null, memory: null, model: null, effort: null, taskList: null, activity: null, permissionMode: 'plan', context: null, turnFrom: null, push: null, limit: null, apiError: null },
+			session: { id, projectDir: PROJECT, title: 'Notes', firstPrompt: null, claudeSessionId: claude, state: 'idle', stateSince: T0, lastActiveAt: T0, summary: null, tasks: null, memory: null, model: null, effort: null, taskList: null, activity: null, permissionMode: 'plan', context: null, turnFrom: null, push: null, limit: null, apiError: null, modelSwitch: null },
 			needsTrust: true,
 		});
 		expect(claude).not.toBe(id);
@@ -1961,7 +1961,7 @@ describe('portSession', () => {
 		]);
 		expect(JSON.parse(readFileSync(settings, 'utf8'))).toEqual(hookSettings(SOCKET, null, join(dir, 'uploads')));
 		expect(response.result).toEqual({
-			session: { id: session.id, projectDir: OTHER_PROJECT, title: 'swarm-73', firstPrompt: null, claudeSessionId: OTHER, state: 'idle', stateSince: expect.any(Number), lastActiveAt: expect.any(Number), summary: null, tasks: null, memory: null, model: null, effort: null, taskList: null, activity: null, permissionMode: 'auto', context: null, turnFrom: null, push: null, limit: null, apiError: null },
+			session: { id: session.id, projectDir: OTHER_PROJECT, title: 'swarm-73', firstPrompt: null, claudeSessionId: OTHER, state: 'idle', stateSince: expect.any(Number), lastActiveAt: expect.any(Number), summary: null, tasks: null, memory: null, model: null, effort: null, taskList: null, activity: null, permissionMode: 'auto', context: null, turnFrom: null, push: null, limit: null, apiError: null, modelSwitch: null },
 			needsTrust: true,
 		});
 		expect(kills).toEqual([[4321, 'SIGTERM']]);
@@ -2840,6 +2840,8 @@ describe('refusals', () => {
 	const continues = () => launches().filter((command) => command.at(-2) === '--' && command.at(-1) === 'continue');
 	const notices = (client: TestClient, id: SessionId) => client.chat(id).flatMap((item) => (item.kind === 'notice' ? [item.text] : []));
 	const failedNotices = (client: TestClient) => client.messages.filter((message) => message.type === 'notice' && message.kind === 'failed');
+	const pushNotices = (client: TestClient) => client.messages.filter((message) => message.type === 'notice' && message.kind === 'push');
+	const reportModel = (id: SessionId, model: string) => hub.status(id, JSON.stringify({ model: { id: model, display_name: model }, effort: { level: 'high' } }));
 
 	// The transcript ends on the entries Claude Code 2.1.337 writes for a message a model refused, or for another request the API turned away when no model is named.
 	function refusalTranscript(claude: ClaudeSessionId, model: string | null): string {
@@ -2967,6 +2969,59 @@ describe('refusals', () => {
 		expect(fake.of('submit')).toEqual([]);
 		expect(launches()).toHaveLength(2);
 	});
+
+	// A phone shows the model only under More, so without a notice the session would go on on another model unnoticed.
+	test('a switch of model tells the apps once, as a push by the title of the session, and the session says which model refused and where it went while it runs there', async () => {
+		const client = await startHub();
+		const { id, claude } = await onOpus(client);
+		await refuse(id, claude, OPUS_5_5);
+		await untilRealTime(() => launches().length === 2);
+		expect(pushNotices(client)).toEqual([{ type: 'notice', sessionId: id, kind: 'push', title: 'Write the report', body: 'Opus 5.5 refused a message in proj, so orfoni moved the session to Opus 4.8' }]);
+		expect(client.session(id)?.modelSwitch).toEqual({ refusedBy: [OPUS_5_5], to: OPUS_4_8 });
+		await takeContinue(id, claude, 1);
+		reportModel(id, OPUS_4_8);
+		await hub.hook(id, body('Stop', claude));
+		expect(client.session(id)?.modelSwitch).toEqual({ refusedBy: [OPUS_5_5], to: OPUS_4_8 });
+		expect(pushNotices(client)).toHaveLength(1);
+	});
+
+	test('a second switch tells the apps again, naming both models that refused', async () => {
+		const client = await startHub();
+		const { id, claude } = await onOpus(client);
+		await refuse(id, claude, OPUS_5_5);
+		await untilRealTime(() => launches().length === 2);
+		await takeContinue(id, claude, 1);
+		await refuse(id, claude, OPUS_4_8);
+		await untilRealTime(() => launches().length === 3);
+		expect(pushNotices(client).map((notice) => notice.type === 'notice' && notice.body)).toEqual(['Opus 5.5 refused a message in proj, so orfoni moved the session to Opus 4.8', 'Opus 5.5 and Opus 4.8 refused a message in proj, so orfoni moved the session to Fable 5.2']);
+		expect(client.session(id)?.modelSwitch).toEqual({ refusedBy: [OPUS_5_5, OPUS_4_8], to: FABLE });
+	});
+
+	test('the session no longer says it moved once Claude Code reports another model, such as one picked in the app', async () => {
+		const client = await startHub();
+		const { id, claude } = await onOpus(client);
+		await refuse(id, claude, OPUS_5_5);
+		await untilRealTime(() => launches().length === 2);
+		await takeContinue(id, claude, 1);
+		reportModel(id, OPUS_4_8);
+		reportModel(id, 'claude-sonnet-4-6');
+		expect(client.session(id)?.modelSwitch).toBeNull();
+	});
+
+	test('a hub restart keeps that the session moved to another model, without telling the apps again', async () => {
+		const client = await startHub();
+		const { id, claude } = await onOpus(client);
+		await refuse(id, claude, OPUS_5_5);
+		await untilRealTime(() => launches().length === 2);
+		await untilRealTime(() => existsSync(join(dir, 'state.json')) && (JSON.parse(readFileSync(join(dir, 'state.json'), 'utf8')) as { sessions: { modelSwitch?: unknown }[] }).sessions.some((session) => session.modelSwitch));
+		hub.close();
+
+		const after = await startHub(fakeTmux([`orfoni-${id}`]));
+		expect(((await after.ok('listSessions', {})) as SessionSummary[])[0]?.modelSwitch).toEqual({ refusedBy: [OPUS_5_5], to: OPUS_4_8 });
+		reportModel(id, OPUS_4_8);
+		expect(after.session(id)?.modelSwitch).toEqual({ refusedBy: [OPUS_5_5], to: OPUS_4_8 });
+		expect(pushNotices(after)).toEqual([]);
+	});
 });
 
 describe('window start', () => {
@@ -3090,8 +3145,8 @@ describe('restart', () => {
 
 		const after = await startHub(fakeTmux([`orfoni-${a.id}`]));
 		expect(await after.ok('listSessions', {})).toEqual([
-			{ id: a.id, projectDir: PROJECT, title: null, firstPrompt: null, claudeSessionId: a.claude, state: 'working', stateSince: T0 + 60_000, lastActiveAt: T0, summary: null, tasks: null, memory: null, model: null, effort: null, taskList: null, activity: null, permissionMode: null, context: null, turnFrom: null, push: null, limit: null, apiError: null },
-			{ id: b.id, projectDir: PROJECT, title: null, firstPrompt: null, claudeSessionId: b.claude, state: 'offline', stateSince: T0 + 60_000, lastActiveAt: T0, summary: null, tasks: null, memory: null, model: null, effort: null, taskList: null, activity: null, permissionMode: null, context: null, turnFrom: null, push: null, limit: null, apiError: null },
+			{ id: a.id, projectDir: PROJECT, title: null, firstPrompt: null, claudeSessionId: a.claude, state: 'working', stateSince: T0 + 60_000, lastActiveAt: T0, summary: null, tasks: null, memory: null, model: null, effort: null, taskList: null, activity: null, permissionMode: null, context: null, turnFrom: null, push: null, limit: null, apiError: null, modelSwitch: null },
+			{ id: b.id, projectDir: PROJECT, title: null, firstPrompt: null, claudeSessionId: b.claude, state: 'offline', stateSince: T0 + 60_000, lastActiveAt: T0, summary: null, tasks: null, memory: null, model: null, effort: null, taskList: null, activity: null, permissionMode: null, context: null, turnFrom: null, push: null, limit: null, apiError: null, modelSwitch: null },
 		]);
 	});
 

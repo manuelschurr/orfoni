@@ -41,6 +41,7 @@ export function summary(id: string, state: SessionStateKind = 'idle', changes: P
 		push: null,
 		limit: null,
 		apiError: null,
+		modelSwitch: null,
 		...changes,
 	};
 }
