@@ -2949,6 +2949,7 @@ describe('refusals', () => {
 		await untilRealTime(() => fake.of('killSession').length > 0);
 		await client.ok('stopSession', { sessionId: id });
 		rmSync(join(dir, 'root/proc/1000'), { recursive: true, force: true });
+		await step(1000);
 		await vi.advanceTimersByTimeAsync(600_000);
 		expect(launches()).toHaveLength(1);
 		expect(client.session(id)).toMatchObject({ state: 'offline' });
