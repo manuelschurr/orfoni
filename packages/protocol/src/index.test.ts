@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { ClaudeSessionId, FILE_CHUNK_BYTES, FileChunk, HubStatus, joinFolderPath, MAX_DOCUMENT_BYTES, MAX_IMAGE_BYTES, messageParts, parseClientRequest, parseHubMessage, PastConversation, ProtocolError, sentFileRef, SessionSummary, withUploadNames, type HubMessage } from './index.js';
+import { ClaudeSessionId, FILE_CHUNK_BYTES, FileChunk, HubStatus, joinFolderPath, MAX_DOCUMENT_BYTES, MAX_IMAGE_BYTES, messageParts, modelName, modelNames, parseClientRequest, parseHubMessage, PastConversation, plainModel, ProtocolError, sentFileRef, SessionSummary, withUploadNames, type HubMessage } from './index.js';
 
 function expectBadMessage(line: string) {
 	try {
@@ -319,6 +319,26 @@ describe('model and effort', () => {
 	test('a running session changes its model or effort by relaunching', () => {
 		expect(parseClientRequest('{"id":10,"method":"relaunchSession","sessionId":"s1","model":"sonnet"}')).toEqual({ id: 10, method: 'relaunchSession', sessionId: 's1', model: 'sonnet' });
 		expect(parseClientRequest('{"id":11,"method":"relaunchSession","sessionId":"s1","effort":"high"}')).toMatchObject({ effort: 'high' });
+	});
+
+	test('a model is named the way people do, and an ID of another shape stays as it is', () => {
+		expect(modelName('claude-opus-4-8')).toBe('Opus 4.8');
+		expect(modelName('claude-opus-5-5')).toBe('Opus 5.5');
+		expect(modelName('claude-fable-5-2')).toBe('Fable 5.2');
+		expect(modelName('claude-opus-5-5[1m]')).toBe('Opus 5.5');
+		expect(modelName('claude-haiku-4-5-20251001')).toBe('Haiku 4.5');
+		expect(modelName('sonnet')).toBe('sonnet');
+	});
+
+	test('a model with a million-token context is the same model as the one without', () => {
+		expect(plainModel('claude-opus-5-5[1m]')).toBe('claude-opus-5-5');
+		expect(plainModel('claude-opus-5-5')).toBe('claude-opus-5-5');
+	});
+
+	test('several models are named the way a sentence lists them', () => {
+		expect(modelNames(['claude-opus-5-5'])).toBe('Opus 5.5');
+		expect(modelNames(['claude-opus-5-5', 'claude-opus-4-8[1m]'])).toBe('Opus 5.5 and Opus 4.8');
+		expect(modelNames(['claude-opus-5-5', 'claude-opus-4-8', 'claude-fable-5-2'])).toBe('Opus 5.5, Opus 4.8 and Fable 5.2');
 	});
 });
 

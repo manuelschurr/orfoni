@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { withUploadNames, type ChatItem, type ClaudeSessionId, type PermissionMode, type RequestId, type RequestOutcome, type SessionStateKind, type TaskItem } from '@orfoni/protocol';
+import { modelName, modelNames, plainModel, withUploadNames, type ChatItem, type ClaudeSessionId, type PermissionMode, type RequestId, type RequestOutcome, type SessionStateKind, type TaskItem } from '@orfoni/protocol';
 import { z } from 'zod';
 import type { Activity } from '../activity.js';
 import type { HookEvent } from '../hooks/events.js';
@@ -8,7 +8,7 @@ import type { StatusLine } from '../status-line.js';
 import type { Summary } from '../summaries.js';
 import { continueAfterError, passes } from '../limit.js';
 import { peerMessages } from '../peer-message.js';
-import { modelName, nextModel, plainModel } from '../refusal.js';
+import { nextModel } from '../refusal.js';
 import { taskNotice } from '../task-notification.js';
 import { sameTaskList, trackTasks, type PendingTaskCall } from './tasks.js';
 
@@ -163,11 +163,6 @@ function tookMessage(model: SessionModel): SessionModel {
 	return model.refusal?.step === 'sent' ? { ...model, refusal: null } : model;
 }
 
-function namesOf(models: string[]): string {
-	const names = models.map(modelName);
-	return names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : (names[0] ?? '');
-}
-
 function readRefusal(model: SessionModel, refuser: string | null, at: number): SessionModel {
 	const { refusal } = model;
 	if (refusal?.step !== 'reading') return model;
@@ -175,7 +170,7 @@ function readRefusal(model: SessionModel, refuser: string | null, at: number): S
 	const plain = plainModel(refuser);
 	const tried = refusal.tried.includes(plain) ? refusal.tried : [...refusal.tried, plain];
 	const to = nextModel(tried);
-	if (to === null) return noticed({ ...model, refusal: null }, `${namesOf(tried)} refused this message, so orfoni tries no other model.`, at);
+	if (to === null) return noticed({ ...model, refusal: null }, `${modelNames(tried)} refused this message, so orfoni tries no other model.`, at);
 	return noticed({ ...model, refusal: { step: 'switching', tried, to } }, `${modelName(plain)} refused this message, so orfoni sends it to ${modelName(to)}.`, at);
 }
 

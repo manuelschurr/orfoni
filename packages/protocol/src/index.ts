@@ -57,6 +57,22 @@ export const SessionSummary = z.object({
 });
 export type SessionSummary = z.infer<typeof SessionSummary>;
 
+// Claude Code names a model with a context window of a million tokens by its ID with [1m] after it.
+export function plainModel(id: string): string {
+	return id.replace(/\[1m\]$/, '');
+}
+
+// How orfoni names a model to you: claude-opus-4-8 is Opus 4.8. An ID of any other shape stays as it is.
+export function modelName(id: string): string {
+	return plainModel(id).replace(/^claude-([a-z])([a-z]*)-(\d+)-(\d+)(?:-\d{8})?$/, (_, initial: string, rest: string, major: string, minor: string) => `${initial.toUpperCase()}${rest} ${major}.${minor}`);
+}
+
+// Several models named the way a sentence lists them: Opus 5.5, Opus 4.8 and Fable 5.2.
+export function modelNames(ids: readonly string[]): string {
+	const names = ids.map(modelName);
+	return names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : (names[0] ?? '');
+}
+
 // One of the account's plan windows: how much of it is used, in percent, and when it starts afresh, in milliseconds since the epoch.
 const PlanWindow = z.object({ usedPercent: z.number(), resetsAt: z.number() });
 

@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { modelName, nextModel } from './refusal.js';
+import { nextModel } from './refusal.js';
 
 const FABLE = 'claude-fable-5-2';
 const OPUS_5_5 = 'claude-opus-5-5';
@@ -33,16 +33,5 @@ describe('nextModel', () => {
 	test('once every model of the ring has had the message there is none left', () => {
 		expect(nextModel([OPUS_5_5, OPUS_4_8, FABLE])).toBeNull();
 		expect(nextModel(['claude-sonnet-4-6', FABLE, OPUS_5_5, OPUS_4_8])).toBeNull();
-	});
-});
-
-describe('modelName', () => {
-	test('names a model the way people do, and leaves an ID of another shape as it is', () => {
-		expect(modelName(OPUS_4_8)).toBe('Opus 4.8');
-		expect(modelName(OPUS_5_5)).toBe('Opus 5.5');
-		expect(modelName(FABLE)).toBe('Fable 5.2');
-		expect(modelName(`${OPUS_5_5}[1m]`)).toBe('Opus 5.5');
-		expect(modelName('claude-haiku-4-5-20251001')).toBe('Haiku 4.5');
-		expect(modelName('sonnet')).toBe('sonnet');
 	});
 });

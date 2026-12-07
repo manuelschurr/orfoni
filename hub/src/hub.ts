@@ -6,6 +6,7 @@ import {
 	ClaudeSessionId,
 	Effort,
 	MAX_PAST_CONVERSATIONS,
+	modelName,
 	PermissionMode,
 	SessionId,
 	type ChatItem,
@@ -43,7 +44,6 @@ import { CONTINUE_TEXT, continueAt, failedTurn, MAX_CONTINUES, type FailedTurn }
 import { paneMemory, scopeMemory, serverMemory, systemMemory, type ScopeMemory } from './memory.js';
 import { Registry, type OtherProcess } from './others.js';
 import { PlanUsage } from './plan-usage.js';
-import { modelName } from './refusal.js';
 import { PendingRequests, RequestError, type HookResponse } from './requests.js';
 import { sentCall } from './send-user-file.js';
 import { SentCopies } from './sent-copies.js';
