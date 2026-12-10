@@ -10,11 +10,11 @@ export interface ModelRow {
 	runs(id: string): boolean;
 }
 
-// claude's aliases for the latest model of each family, which the selects offer while the hub has listed no models of Claude Code's. An alias matches any model of its family.
-const aliases = { fable: 'Fable', opus: 'Opus', sonnet: 'Sonnet', haiku: 'Haiku' };
+// claude's aliases for the latest model of each family, in the order of Claude Code's picker, which the selects offer while the hub has listed no models of Claude Code's. An alias matches any model of its family.
+const aliases = { opus: 'Opus', fable: 'Fable', sonnet: 'Sonnet', haiku: 'Haiku' };
 
 export function modelRows(listed: readonly ClaudeModel[] | null): ModelRow[] {
-	if (listed === null) return Object.entries(aliases).map(([alias, name]) => ({ value: alias, name, more: false, runs: (id) => id.split(/[^a-z0-9]+/).includes(alias) }));
+	if (listed === null || listed.length === 0) return Object.entries(aliases).map(([alias, name]) => ({ value: alias, name, more: false, runs: (id) => id.split(/[^a-z0-9]+/).includes(alias) }));
 	return listed.map(({ value, id, name, more }) => ({ value, name, more, runs: (reported) => plainModel(reported) === plainModel(id) }));
 }
 

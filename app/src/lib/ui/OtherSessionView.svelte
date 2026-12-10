@@ -1,6 +1,7 @@
 <script lang="ts">
 	import type { Effort, OtherSession, PermissionMode } from '@orfoni/protocol';
 	import type { HubClient, HubRequestError, Result } from '../hub-client.svelte';
+	import { rememberModel } from '../last-model';
 	import ChatView from './ChatView.svelte';
 	import { otherEnding, otherName, otherPlace, otherStatus } from './format';
 	import ModelEffortFields from './ModelEffortFields.svelte';
@@ -49,7 +50,8 @@
 		porting = true;
 		error = null;
 		try {
-			const ported = await client.port(view.session, { model: model || undefined, effort: effort || undefined, permissionMode });
+			const ported = await client.port(view.session, { model, effort: effort || undefined, permissionMode });
+			rememberModel(model);
 			dialog?.close();
 			onported(ported);
 		} catch (e) {

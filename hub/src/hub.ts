@@ -346,7 +346,7 @@ function usable(listed: ClaudeCommand[]): SlashCommand[] {
 // The SDK's types leave out overflow, which Claude Code 2.1.341 sets on the rows its picker folds behind More models.
 type ListedModel = ModelInfo & { overflow?: boolean };
 
-// The picker's first row is its recommended default, which another row also offers. orfoni leaves it out, since a session started without --model runs on the model of its settings rather than on that one.
+// The picker's first row is its recommended default, which orfoni leaves out because another row runs the same model.
 function offered(listed: ListedModel[]): ClaudeModel[] {
 	return listed.filter(({ value }) => value !== 'default').map(({ value, resolvedModel, displayName, overflow }) => ({ value, id: resolvedModel ?? value, name: displayName, more: overflow === true }));
 }

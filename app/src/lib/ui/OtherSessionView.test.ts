@@ -1,9 +1,11 @@
 import type { ChatItem, OtherSession, SessionSummary } from '@orfoni/protocol';
 import { fireEvent, render, screen, within } from '@testing-library/svelte';
 import { tick } from 'svelte';
-import { expect, test, vi } from 'vitest';
+import { beforeEach, expect, test, vi } from 'vitest';
 import { connectedClient, otherSession, stubDialogs, summary } from '../testing';
 import OtherSessionView from './OtherSessionView.svelte';
+
+beforeEach(() => localStorage.clear());
 
 stubDialogs();
 
@@ -74,27 +76,31 @@ test('the port dialog says what happens where the session runs now, starts on Au
 	expect(dialog.hasAttribute('open')).toBe(false);
 });
 
-test("the port dialog offers the model and effort, starting on Claude Code's default, and ports with the ones you pick", async () => {
+test("the port dialog offers the model and effort, starting on the first model and Claude Code's default effort, ports with the ones you pick, and remembers the model only once a port went through", async () => {
 	const { transport } = await shown();
 	const dialog = await openPortDialog();
 	const model = within(dialog).getByRole('combobox', { name: 'Model' }) as HTMLSelectElement;
 	const effort = within(dialog).getByRole('combobox', { name: 'Effort' }) as HTMLSelectElement;
-	expect([...model.options].map((option) => option.textContent)).toEqual(["Claude Code's default", 'Fable', 'Opus', 'Sonnet', 'Haiku']);
+	expect([...model.options].map((option) => option.textContent)).toEqual(['Opus', 'Fable', 'Sonnet', 'Haiku']);
 	expect([...effort.options].map((option) => option.textContent)).toEqual(["Claude Code's default", 'Low', 'Medium', 'High', 'Extra high', 'Max']);
-	expect(model.selectedOptions[0]?.textContent).toBe("Claude Code's default");
+	expect(model.selectedOptions[0]?.textContent).toBe('Opus');
 	expect(effort.selectedOptions[0]?.textContent).toBe("Claude Code's default");
 
+	await fireEvent.change(model, { target: { value: 'haiku' } });
 	await fireEvent.click(within(dialog).getByRole('button', { name: 'Port session' }));
-	const [defaults] = transport.requests('portSession');
-	expect(defaults?.model).toBeUndefined();
-	expect(defaults?.effort).toBeUndefined();
+	const [refused] = transport.requests('portSession');
+	expect(refused).toMatchObject({ model: 'haiku' });
+	expect(refused?.effort).toBeUndefined();
 	transport.fail('portSession', 'not_ready', 'process 1172033 is busy');
 	await vi.waitFor(() => expect(within(dialog).getByRole('alert')).toBeTruthy());
+	expect(localStorage.getItem('orfoni.lastModel')).toBeNull();
 
-	await fireEvent.change(model, { target: { value: 'opus' } });
+	await fireEvent.change(model, { target: { value: 'sonnet' } });
 	await fireEvent.change(effort, { target: { value: 'max' } });
 	await fireEvent.click(within(dialog).getByRole('button', { name: 'Port session' }));
-	expect(transport.requests('portSession')[1]).toMatchObject({ pid: 1172033, claudeSessionId: swarm.claudeSessionId, model: 'opus', effort: 'max', permissionMode: 'auto' });
+	expect(transport.requests('portSession')[1]).toMatchObject({ pid: 1172033, claudeSessionId: swarm.claudeSessionId, model: 'sonnet', effort: 'max', permissionMode: 'auto' });
+	transport.respond('portSession', { session: summary('p1', 'idle', { title: 'swarm-73', projectDir: swarm.projectDir }), needsTrust: false });
+	await vi.waitFor(() => expect(localStorage.getItem('orfoni.lastModel')).toBe('sonnet'));
 });
 
 test('the port dialog says how a session outside tmux ends', async () => {

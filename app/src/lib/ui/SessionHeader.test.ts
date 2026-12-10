@@ -119,7 +119,7 @@ test('the header shows the model and effort Claude Code reports, among the model
 	await header({ state: 'idle', model: opus, effort: 'xhigh' });
 	expect(chosen('Model')).toBe('Opus 5.5');
 	expect(chosen('Effort')).toBe('Extra high');
-	expect(options('Model')).toEqual(['Fable', 'Opus 5.5', 'Sonnet', 'Haiku']);
+	expect(options('Model')).toEqual(['Opus 5.5', 'Fable', 'Sonnet', 'Haiku']);
 	expect(options('Effort')).toEqual(['Low', 'Medium', 'High', 'Extra high', 'Max']);
 	expect(select('Model').disabled).toBe(false);
 	expect(select('Effort').disabled).toBe(false);
@@ -154,14 +154,14 @@ test('a new model restarts the session on its alias, and shows under the name Cl
 
 	report({ model: { id: 'claude-sonnet-5-5', name: 'Sonnet 5.5' } });
 	expect(chosen('Model')).toBe('Sonnet 5.5');
-	expect(options('Model')).toEqual(['Fable', 'Opus', 'Sonnet 5.5', 'Haiku']);
+	expect(options('Model')).toEqual(['Opus', 'Fable', 'Sonnet 5.5', 'Haiku']);
 	expect(note()).toBeNull();
 });
 
 // Claude Code's own picker folds the older models behind More models.
 test('once the hub lists the models Claude Code offers, the header offers them in its order, the older ones under More models, and shows the one the session runs on as itself', async () => {
 	const { transport } = await header({ state: 'idle', model: { id: 'claude-opus-4-8', name: 'Opus 4.8' }, effort: 'xhigh' });
-	expect(options('Model')).toEqual(['Fable', 'Opus 4.8', 'Sonnet', 'Haiku']);
+	expect(options('Model')).toEqual(['Opus 4.8', 'Fable', 'Sonnet', 'Haiku']);
 	transport.respond('listModels', { models: claudeModels });
 	await waitFor(() => expect(options('Model')).toEqual(['Opus 5.5', 'Fable 5.2', 'Sonnet 5.5', 'Haiku 5.5', 'Fable 5.1', 'Opus 4.8', 'Opus 4.7']));
 	expect(grouped('Model', 'More models')).toEqual(['Fable 5.1', 'Opus 4.8', 'Opus 4.7']);
@@ -260,7 +260,7 @@ test('a model that reports no effort level shows no effort to change', async () 
 test('a model and an effort level outside the known ones still show as Claude Code reports them, and the known ones switch away from them', async () => {
 	const { transport, report } = await header({ state: 'idle', model: { id: 'claude-mythos-1', name: 'Mythos 1' }, effort: 'ultra' });
 	expect(chosen('Model')).toBe('Mythos 1');
-	expect(options('Model')).toEqual(['Mythos 1', 'Fable', 'Opus', 'Sonnet', 'Haiku']);
+	expect(options('Model')).toEqual(['Mythos 1', 'Opus', 'Fable', 'Sonnet', 'Haiku']);
 	expect(chosen('Effort')).toBe('ultra');
 	expect(options('Effort')).toEqual(['ultra', 'Low', 'Medium', 'High', 'Extra high', 'Max']);
 	await pick('Model', 'opus');
@@ -269,7 +269,7 @@ test('a model and an effort level outside the known ones still show as Claude Co
 
 	report({ model: opus, effort: 'high' });
 	expect(chosen('Model')).toBe('Opus 5.5');
-	expect(options('Model')).toEqual(['Fable', 'Opus 5.5', 'Sonnet', 'Haiku']);
+	expect(options('Model')).toEqual(['Opus 5.5', 'Fable', 'Sonnet', 'Haiku']);
 	expect(chosen('Effort')).toBe('High');
 	expect(options('Effort')).toEqual(['Low', 'Medium', 'High', 'Extra high', 'Max']);
 });

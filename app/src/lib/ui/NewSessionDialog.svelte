@@ -1,6 +1,7 @@
 <script lang="ts">
 	import type { Effort, PermissionMode, ProjectDir } from '@orfoni/protocol';
 	import type { HubClient, Result } from '../hub-client.svelte';
+	import { rememberModel } from '../last-model';
 	import FolderField from './FolderField.svelte';
 	import { folderName, titleFrom } from './format';
 	import ModelEffortFields from './ModelEffortFields.svelte';
@@ -60,10 +61,11 @@
 				projectDir,
 				prompt: prompt.trim() || undefined,
 				title: titleFrom(prompt),
-				model: model || undefined,
+				model,
 				effort: effort || undefined,
 				permissionMode,
 			});
+			rememberModel(model);
 			prompt = '';
 			open = false;
 			onstarted(started);
