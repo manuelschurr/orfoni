@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { beforeAll, expect, test, vi } from 'vitest';
 import type { TerminalStream, TerminalTransport } from '../transport';
-import TerminalPanel from './TerminalPanel.svelte';
+import TerminalPanel, { clipboardKey } from './TerminalPanel.svelte';
 
 // jsdom has no layout, so the fit add-on stands in with the size it would have measured.
 vi.mock('@xterm/addon-fit', () => ({
@@ -200,4 +200,45 @@ test('without a touch screen the terminal takes the focus when it opens and has 
 	const { panel } = await openPanel(false);
 	await waitFor(() => expect(document.activeElement).toBe(textarea(panel)));
 	expect(screen.queryByRole('group', { name: 'Terminal keys' })).toBeNull();
+});
+
+test('the clipboard keys are those of Windows Terminal: Ctrl+C copies only while text is selected, Ctrl+Shift+C copies, and Ctrl+V and Ctrl+Shift+V paste', () => {
+	const press = (key: string, modifiers: KeyboardEventInit = {}, type = 'keydown') => new KeyboardEvent(type, { key, ctrlKey: true, ...modifiers });
+	expect(clipboardKey(press('c'), true)).toBe('copy');
+	expect(clipboardKey(press('c'), false)).toBeNull();
+	expect(clipboardKey(press('C', { shiftKey: true }), false)).toBe('copy');
+	expect(clipboardKey(press('v'), false)).toBe('paste');
+	expect(clipboardKey(press('V', { shiftKey: true }), true)).toBe('paste');
+	expect(clipboardKey(press('c', { ctrlKey: false }), true)).toBeNull();
+	expect(clipboardKey(press('c', { altKey: true }), true)).toBeNull();
+	expect(clipboardKey(press('c', {}, 'keyup'), true)).toBeNull();
+	expect(clipboardKey(press('d'), true)).toBeNull();
+});
+
+test('Ctrl+C with nothing selected still goes to the program as the interrupt', async () => {
+	const { written, panel } = await openPanel(false);
+	await fireEvent.keyDown(textarea(panel), { key: 'c', code: 'KeyC', keyCode: 67, ctrlKey: true });
+	expect(written).toEqual(['\x03']);
+});
+
+test('Ctrl+V leaves the paste to the browser, and xterm sends what the browser pastes to the program', async () => {
+	const { written, panel } = await openPanel(false);
+	// A key press xterm takes as its own is cancelled, which would keep the browser from pasting.
+	expect(await fireEvent.keyDown(textarea(panel), { key: 'v', code: 'KeyV', keyCode: 86, ctrlKey: true })).toBe(true);
+	expect(written).toEqual([]);
+	await fireEvent.paste(textarea(panel), { clipboardData: { getData: (type: string) => (type === 'text/plain' ? 'from the clipboard' : '') } });
+	expect(written).toEqual(['from the clipboard']);
+});
+
+test('Ctrl+Shift+C with nothing selected neither reaches the program nor empties the clipboard', async () => {
+	const writeText = vi.fn(() => Promise.resolve());
+	vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
+	try {
+		const { written, panel } = await openPanel(false);
+		await fireEvent.keyDown(textarea(panel), { key: 'C', code: 'KeyC', keyCode: 67, ctrlKey: true, shiftKey: true });
+		expect(written).toEqual([]);
+		expect(writeText).not.toHaveBeenCalled();
+	} finally {
+		vi.unstubAllGlobals();
+	}
 });

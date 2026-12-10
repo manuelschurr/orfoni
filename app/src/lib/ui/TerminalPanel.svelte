@@ -38,6 +38,15 @@
 		['7', '\x1f'],
 		['8', '\x7f'],
 	]);
+
+	// The clipboard keys of Windows Terminal, which xterm would send to the program as control characters: Ctrl+C copies while text is selected and is the interrupt otherwise, Ctrl+Shift+C copies, and Ctrl+V and Ctrl+Shift+V paste.
+	export function clipboardKey(event: KeyboardEvent, selected: boolean): 'copy' | 'paste' | null {
+		if (event.type !== 'keydown' || !event.ctrlKey || event.altKey || event.metaKey) return null;
+		const key = event.key.toLowerCase();
+		if (key === 'c' && (event.shiftKey || selected)) return 'copy';
+		if (key === 'v') return 'paste';
+		return null;
+	}
 </script>
 
 <script lang="ts">
@@ -87,6 +96,27 @@
 			// Without WebGL the DOM renderer draws the terminal.
 		}
 		focusTerminal = () => term.focus();
+		const copy = () => {
+			if (!term.hasSelection()) return;
+			void navigator.clipboard.writeText(term.getSelection()).catch(() => {});
+			term.clearSelection();
+		};
+		term.attachCustomKeyEventHandler((event) => {
+			const action = clipboardKey(event, term.hasSelection());
+			if (action === 'copy') {
+				event.preventDefault();
+				copy();
+			}
+			// A paste is left to the browser, which pastes into xterm's text area, and xterm sends that on as a paste, so no permission to read the clipboard is needed.
+			return action === null;
+		});
+		// A right click on selected text copies it, as in Windows Terminal, and otherwise opens the menu it always did.
+		const rightClick = (event: MouseEvent) => {
+			if (!term.hasSelection()) return;
+			event.preventDefault();
+			copy();
+		};
+		container.addEventListener('contextmenu', rightClick);
 		// Through xterm's own input, so a key from the row scrolls to the prompt and reaches the stream as a typed one does.
 		press = (key) => {
 			const sends = key.sends({ applicationCursorKeys: term.modes.applicationCursorKeysMode, ctrl });
@@ -150,6 +180,7 @@
 
 		return () => {
 			disposed = true;
+			container.removeEventListener('contextmenu', rightClick);
 			resizer.disconnect();
 			input.dispose();
 			binary.dispose();
