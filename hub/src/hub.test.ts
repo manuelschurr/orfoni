@@ -217,12 +217,19 @@ interface Listing {
 	// Every process the listing started has ended.
 	end(): void;
 }
+type ListedModel = Awaited<ReturnType<HubOptions['listModels']>['models']>[number];
+interface ModelListing {
+	signal: AbortSignal;
+	answer(models: ListedModel[]): void;
+	end(): void;
+}
 
 let dir: string;
 let fake: ReturnType<typeof fakeTmux>;
 let hub: Hub;
 let logs: string[];
 let listings: Listing[];
+let modelListings: ModelListing[];
 // The side questions the hub asked, each with a way to give its answer.
 let asides: (AsideRequest & { answer(answer: AsideAnswer): void })[];
 let history: { claudeSessionId: ClaudeSessionId; projectDir: string }[];
@@ -267,6 +274,11 @@ async function startHub(tmux = fakeTmux(), options: Partial<HubOptions> = {}): P
 			const ended = new Promise<void>((resolve) => (end = resolve));
 			return { commands: new Promise((answer, fail) => listings.push({ projectDir, signal, answer, fail, end })), ended };
 		},
+		listModels: (signal) => {
+			let end = () => {};
+			const ended = new Promise<void>((resolve) => (end = resolve));
+			return { models: new Promise((answer) => modelListings.push({ signal, answer, end })), ended };
+		},
 		askAside: (request) => new Promise((answer) => asides.push({ ...request, answer })),
 		listConversations: async (projectDir) => conversations.get(projectDir) ?? [],
 		startWindow: async () => {
@@ -303,6 +315,7 @@ beforeEach(() => {
 	summaryPrompts = [];
 	kills = [];
 	listings = [];
+	modelListings = [];
 	asides = [];
 	exchanges = [];
 	exchange = () => ({ plan: { fiveHour: { resetsAt: Date.now() + 5 * 3600_000, usedPercent: 0 }, sevenDay: null }, problem: null, limited: false });
@@ -3774,6 +3787,63 @@ describe('listCommands', () => {
 		mkdirSync(join(repo, '.git'));
 		expect(await client.request('listCommands', { projectDir: repo })).toMatchObject({ ok: false, error: { code: 'not_ready', message: expect.stringContaining(`does not trust ${repo}`) } });
 		expect(listings).toEqual([]);
+	});
+});
+
+describe('listModels', () => {
+	// Rows as Claude Code 2.1.341 lists them on 2026-12-10, shortened. Its picker folds the rows with overflow behind More models.
+	const listed = [
+		{ value: 'default', resolvedModel: 'claude-opus-5-5', displayName: 'Default (recommended)', description: 'Opus 5.5 · Best for everyday, complex tasks', supportsEffort: true },
+		{ value: 'opus', resolvedModel: 'claude-opus-5-5', displayName: 'Opus 5.5', description: 'Best for everyday, complex tasks', supportsEffort: true },
+		{ value: 'haiku', resolvedModel: 'claude-haiku-5-5', displayName: 'Haiku 5.5', description: 'Fastest for quick answers', supportsEffort: true },
+		{ value: 'claude-haiku-4-5-20251001', resolvedModel: 'claude-haiku-4-5-20251001', displayName: 'Haiku 4.5', description: 'Fastest for quick answers', overflow: true },
+		{ value: 'claude-opus-4-8', resolvedModel: 'claude-opus-4-8', displayName: 'Opus 4.8', description: 'Best for everyday, complex tasks', overflow: true, supportsEffort: true },
+	];
+	const models = [
+		{ value: 'opus', id: 'claude-opus-5-5', name: 'Opus 5.5', more: false },
+		{ value: 'haiku', id: 'claude-haiku-5-5', name: 'Haiku 5.5', more: false },
+		{ value: 'claude-haiku-4-5-20251001', id: 'claude-haiku-4-5-20251001', name: 'Haiku 4.5', more: true },
+		{ value: 'claude-opus-4-8', id: 'claude-opus-4-8', name: 'Opus 4.8', more: true },
+	];
+
+	test("answers the models of Claude Code's /model picker in its order, the ones it folds behind More models marked, without its recommended default, which another row offers", async () => {
+		const client = await startHub();
+		const answered = client.ok('listModels', {});
+		await untilRealTime(() => modelListings.length === 1);
+		modelListings[0]!.answer(listed);
+		expect(await answered).toEqual({ models });
+	});
+
+	test('requests share one listing while it runs, and every client gets it for 10 minutes without another', async () => {
+		const client = await startHub();
+		const other = new TestClient(hub);
+		const answers = [client, other].map((asking) => asking.ok('listModels', {}));
+		await untilRealTime(() => modelListings.length === 1);
+		modelListings[0]!.answer(listed);
+		expect(await Promise.all(answers)).toEqual([{ models }, { models }]);
+		vi.setSystemTime(Date.now() + 9 * 60_000);
+		expect(await other.ok('listModels', {})).toEqual({ models });
+		expect(modelListings).toHaveLength(1);
+		vi.setSystemTime(Date.now() + 2 * 60_000);
+		const fresh = client.ok('listModels', {});
+		await untilRealTime(() => modelListings.length === 2);
+		modelListings[1]!.answer(listed.slice(1, 2));
+		expect(await fresh).toEqual({ models: models.slice(0, 1) });
+	});
+
+	test('a listing that takes over 20 s fails with an error that says so, is told to end its Claude Code, and lists again only once that Claude Code has ended', async () => {
+		const client = await startHub();
+		const answered = client.request('listModels', {});
+		await untilRealTime(() => modelListings.length === 1);
+		await vi.advanceTimersByTimeAsync(20_000);
+		expect(await answered).toMatchObject({ ok: false, error: { code: 'internal', message: 'Claude Code took over 20 s to list the models' } });
+		expect(modelListings[0]!.signal.aborted).toBe(true);
+		expect(await client.request('listModels', {})).toMatchObject({ ok: false });
+		expect(modelListings).toHaveLength(1);
+		modelListings[0]!.end();
+		await new Promise((resolve) => setImmediate(resolve));
+		void client.request('listModels', {});
+		await untilRealTime(() => modelListings.length === 2);
 	});
 });
 

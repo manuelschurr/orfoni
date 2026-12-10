@@ -141,6 +141,10 @@ export type OtherSession = z.infer<typeof OtherSession>;
 export const SlashCommand = z.object({ name: z.string(), description: z.string(), argumentHint: z.string(), aliases: z.array(z.string()) });
 export type SlashCommand = z.infer<typeof SlashCommand>;
 
+// A model as Claude Code's /model picker offers it. claude takes `value` with --model, which for a main row is an alias, such as opus. `id` is the model that value runs, and `more` marks the older or secondary models the picker folds behind More models.
+export const ClaudeModel = z.object({ value: z.string().min(1), id: z.string().min(1), name: z.string(), more: z.boolean() });
+export type ClaudeModel = z.infer<typeof ClaudeModel>;
+
 export const ProjectDir = z.object({ path: z.string(), lastActive: z.number().nullable() });
 export type ProjectDir = z.infer<typeof ProjectDir>;
 
@@ -383,6 +387,8 @@ export const ClientRequest = z.discriminatedUnion('method', [
 	// Claude Code takes the name as typed text, where a line break would end it early.
 	z.object({ id, method: z.literal('renameSession'), sessionId: SessionId, title: z.string().trim().min(1).max(200).regex(/^[^\r\n]*$/) }),
 	z.object({ id, method: z.literal('listCommands'), projectDir: z.string().min(1) }),
+	// A hub before this answers bad_message, and the app then offers claude's aliases.
+	z.object({ id, method: z.literal('listModels') }),
 	z.object({ id, method: z.literal('listOtherSessions') }),
 	z.object({ id, method: z.literal('openOtherSession'), pid: z.number().int() }),
 	z.object({

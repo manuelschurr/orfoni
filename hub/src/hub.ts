@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { readdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
-import type { SlashCommand as ClaudeCommand, SDKSessionInfo, SessionMessage } from '@anthropic-ai/claude-agent-sdk';
+import type { SlashCommand as ClaudeCommand, ModelInfo, SDKSessionInfo, SessionMessage } from '@anthropic-ai/claude-agent-sdk';
 import {
 	ClaudeSessionId,
 	Effort,
@@ -10,6 +10,7 @@ import {
 	PermissionMode,
 	SessionId,
 	type ChatItem,
+	type ClaudeModel,
 	type ClientRequest,
 	type Decision,
 	type FileRef,
@@ -42,6 +43,7 @@ import { HookParseError, holdsResponse, hookName, parseHookEvent, type HookEvent
 import { joinHistory, lastEntryAt, normalizeHistory, turnEnded } from './history.js';
 import { HubError } from './hub-error.js';
 import { CONTINUE_TEXT, continueAt, failedTurn, MAX_CONTINUES, type FailedTurn } from './limit.js';
+import { Listings } from './listings.js';
 import { paneMemory, scopeMemory, serverMemory, systemMemory, type ScopeMemory } from './memory.js';
 import { Registry, type OtherProcess } from './others.js';
 import { PlanUsage } from './plan-usage.js';
@@ -97,8 +99,8 @@ const PANE_SCOPE = /^tmux-spawn-[^/]+\.scope$/;
 const DIALOG_POLL_MS = 100;
 const DIALOG_SETTLE_MS = 300;
 const LOW_MEMORY_BYTES = 1.5 * 1024 ** 3;
-const COMMANDS_KEPT_MS = 10 * 60_000;
-const COMMANDS_TIMEOUT_MS = 20_000;
+const LISTING_KEPT_MS = 10 * 60_000;
+const LISTING_TIMEOUT_MS = 20_000;
 // Typed into Claude Code, these also change the defaults of every new session, and the session header changes them for one session.
 const LEFT_OUT_COMMANDS = new Set(['model', 'effort', 'fast']);
 const RELAUNCHABLE = new Set<SessionStateKind>(['idle', 'answered', 'failed', 'offline']);
@@ -124,6 +126,8 @@ export interface HubOptions {
 	kill(pid: number, signal: NodeJS.Signals): void;
 	// commands settles once Claude Code has listed them, and ended once every process the listing started has ended.
 	listCommands(projectDir: string, signal: AbortSignal): { commands: Promise<ClaudeCommand[]>; ended: Promise<void> };
+	// The models Claude Code's /model picker offers, with the same promises as listCommands.
+	listModels(signal: AbortSignal): { models: Promise<ModelInfo[]>; ended: Promise<void> };
 	// Claude's answer to a side question about a conversation, as /btw asks it in Claude Code's terminal, or why there is none. It never rejects.
 	askAside(request: AsideRequest): Promise<AsideAnswer>;
 	// The conversations in Claude Code's history of a folder, as claude --resume offers them there.
@@ -339,6 +343,14 @@ function usable(listed: ClaudeCommand[]): SlashCommand[] {
 	return byName.has(BTW.name) ? commands : [...commands, BTW];
 }
 
+// The SDK's types leave out overflow, which Claude Code 2.1.341 sets on the rows its picker folds behind More models.
+type ListedModel = ModelInfo & { overflow?: boolean };
+
+// The picker's first row is its recommended default, which another row also offers. orfoni leaves it out, since a session started without --model runs on the model of its settings rather than on that one.
+function offered(listed: ListedModel[]): ClaudeModel[] {
+	return listed.filter(({ value }) => value !== 'default').map(({ value, resolvedModel, displayName, overflow }) => ({ value, id: resolvedModel ?? value, name: displayName, more: overflow === true }));
+}
+
 // A conversation that a session holds is reached through that session, so the list leaves it out.
 function pastConversations(listed: SDKSessionInfo[], held: Set<string>): PastConversation[] {
 	return listed
@@ -390,7 +402,8 @@ export class Hub {
 	private readonly claiming = new Set<ClaudeSessionId>();
 	private readonly summarizer: Summarizer;
 	private readonly reported = new Set<string>();
-	private readonly commandLists = new Map<string, { since: number; commands: Promise<SlashCommand[]> }>();
+	private readonly commandLists = new Listings<SlashCommand[]>(LISTING_KEPT_MS);
+	private readonly modelLists = new Listings<ClaudeModel[]>(LISTING_KEPT_MS);
 	private readonly planUsage = new PlanUsage();
 
 	private constructor(
@@ -581,6 +594,8 @@ export class Hub {
 				return this.rename(this.session(request.sessionId), request.title);
 			case 'listCommands':
 				return { commands: await this.commands(resolve(request.projectDir)) };
+			case 'listModels':
+				return { models: await this.models() };
 			case 'listOtherSessions':
 				return (await this.refreshOthers()).map(({ session }) => session);
 			case 'openOtherSession':
@@ -1066,34 +1081,41 @@ export class Hub {
 	}
 
 	private commands(projectDir: string): Promise<SlashCommand[]> {
-		const kept = this.commandLists.get(projectDir);
-		if (kept && Date.now() - kept.since < COMMANDS_KEPT_MS) return kept.commands;
-		let ended = Promise.resolve();
-		const commands = this.list(projectDir, (listing) => (ended = listing.ended));
-		this.commandLists.set(projectDir, { since: Date.now(), commands });
-		// The folder lists again after a failure only once the failed listing's processes have ended, so it never has two listings at once.
-		commands.catch(() => {
-			const forget = () => {
-				if (this.commandLists.get(projectDir)?.commands === commands) this.commandLists.delete(projectDir);
-			};
-			void ended.then(forget, forget);
+		return this.commandLists.get(projectDir, async (started) => {
+			if (!(await isFolder(projectDir))) throw new HubError('not_found', `no folder ${projectDir}`);
+			// Claude Code started without a terminal loads the folder's settings without asking, which the trust dialog is there to prevent.
+			if (await this.needsTrust(projectDir)) throw new HubError('not_ready', `Claude Code does not trust ${projectDir} yet, so orfoni does not start it there to list its commands`);
+			return usable(
+				await this.listed(`list the commands of ${projectDir}`, (signal) => {
+					const listing = this.options.listCommands(projectDir, signal);
+					started(listing.ended);
+					return listing.commands;
+				}),
+			);
 		});
-		return commands;
 	}
 
-	private async list(projectDir: string, started: (listing: ReturnType<HubOptions['listCommands']>) => void): Promise<SlashCommand[]> {
-		if (!(await isFolder(projectDir))) throw new HubError('not_found', `no folder ${projectDir}`);
-		// Claude Code started without a terminal loads the folder's settings without asking, which the trust dialog is there to prevent.
-		if (await this.needsTrust(projectDir)) throw new HubError('not_ready', `Claude Code does not trust ${projectDir} yet, so orfoni does not start it there to list its commands`);
+	private models(): Promise<ClaudeModel[]> {
+		return this.modelLists.get('', async (started) =>
+			offered(
+				await this.listed('list the models', (signal) => {
+					const listing = this.options.listModels(signal);
+					started(listing.ended);
+					return listing.models;
+				}),
+			),
+		);
+	}
+
+	// A listing that takes too long is told to end its Claude Code, and fails with an error that says so.
+	private async listed<T>(task: string, list: (signal: AbortSignal) => Promise<T>): Promise<T> {
 		const stop = new AbortController();
 		const timedOut = new Promise<never>((_, reject) => {
-			stop.signal.addEventListener('abort', () => reject(new HubError('internal', `Claude Code took over ${COMMANDS_TIMEOUT_MS / 1000} s to list the commands of ${projectDir}`)));
+			stop.signal.addEventListener('abort', () => reject(new HubError('internal', `Claude Code took over ${LISTING_TIMEOUT_MS / 1000} s to ${task}`)));
 		});
-		const timer = setTimeout(() => stop.abort(), COMMANDS_TIMEOUT_MS);
-		const listing = this.options.listCommands(projectDir, stop.signal);
-		started(listing);
+		const timer = setTimeout(() => stop.abort(), LISTING_TIMEOUT_MS);
 		try {
-			return usable(await Promise.race([listing.commands, timedOut]));
+			return await Promise.race([list(stop.signal), timedOut]);
 		} finally {
 			clearTimeout(timer);
 		}
