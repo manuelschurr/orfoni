@@ -324,6 +324,9 @@ async function isFolder(path: string): Promise<boolean> {
 	}
 }
 
+// Claude Code 2.1.341 leaves /btw out of the commands it lists, since it takes it only in its terminal, and the hub answers it itself.
+const BTW: SlashCommand = { name: 'btw', description: 'Ask Claude a side question about the conversation, answered without tools and kept out of the conversation', argumentHint: '<question>', aliases: [] };
+
 // Rows can share a name, and /name then runs Claude Code's own command.
 function usable(listed: ClaudeCommand[]): SlashCommand[] {
 	const byName = new Map<string, ClaudeCommand>();
@@ -332,7 +335,8 @@ function usable(listed: ClaudeCommand[]): SlashCommand[] {
 		const kept = byName.get(command.name);
 		if (!kept || (command.builtin && !kept.builtin)) byName.set(command.name, command);
 	}
-	return [...byName.values()].map(({ name, description, argumentHint, aliases = [] }) => ({ name, description, argumentHint, aliases }));
+	const commands = [...byName.values()].map(({ name, description, argumentHint, aliases = [] }) => ({ name, description, argumentHint, aliases }));
+	return byName.has(BTW.name) ? commands : [...commands, BTW];
 }
 
 // A conversation that a session holds is reached through that session, so the list leaves it out.

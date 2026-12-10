@@ -3641,10 +3641,13 @@ describe('listCommands', () => {
 		{ name: 'pstack:poteto-mode', description: "(pstack) poteto's agent style for concise, detailed responses.", argumentHint: '', aliases: ['poteto-mode'] },
 		{ name: 'release-notes', description: 'Draft the release notes (project)', argumentHint: '<version>' },
 	];
+	// Claude Code lists no /btw, which the hub answers itself.
+	const btw = { name: 'btw', description: 'Ask Claude a side question about the conversation, answered without tools and kept out of the conversation', argumentHint: '<question>', aliases: [] };
 	const commands = [
 		{ name: 'clear', description: 'Start a new session with empty context; previous session stays on disk (resumable with /resume)', argumentHint: '[name]', aliases: ['reset', 'new'] },
 		{ name: 'pstack:poteto-mode', description: "(pstack) poteto's agent style for concise, detailed responses.", argumentHint: '', aliases: ['poteto-mode'] },
 		{ name: 'release-notes', description: 'Draft the release notes (project)', argumentHint: '<version>', aliases: [] },
+		btw,
 	];
 
 	function trustedFolder(name = 'project'): string {
@@ -3675,7 +3678,15 @@ describe('listCommands', () => {
 			{ name: 'review', description: 'Review a pull request', argumentHint: '[pr]', builtin: true },
 			{ name: 'review', description: 'Review it the project way (project)', argumentHint: '' },
 		]);
-		expect(await answered).toEqual({ commands: [{ name: 'review', description: 'Review a pull request', argumentHint: '[pr]', aliases: [] }] });
+		expect(await answered).toEqual({ commands: [{ name: 'review', description: 'Review a pull request', argumentHint: '[pr]', aliases: [] }, btw] });
+	});
+
+	test('a /btw that Claude Code lists itself is listed once, as Claude Code describes it', async () => {
+		const client = await startHub();
+		const answered = client.ok('listCommands', { projectDir: trustedFolder() });
+		await untilRealTime(() => listings.length === 1);
+		listings[0]!.answer([{ name: 'btw', description: 'Ask a quick side question', argumentHint: '<question>', builtin: true }]);
+		expect(await answered).toEqual({ commands: [{ name: 'btw', description: 'Ask a quick side question', argumentHint: '<question>', aliases: [] }] });
 	});
 
 	test('requests for a folder share one listing while it runs, and every client gets it for 10 minutes without another', async () => {
@@ -3693,7 +3704,7 @@ describe('listCommands', () => {
 		const fresh = client.ok('listCommands', { projectDir: folder });
 		await untilRealTime(() => listings.length === 2);
 		listings[1]!.answer([]);
-		expect(await fresh).toEqual({ commands: [] });
+		expect(await fresh).toEqual({ commands: [btw] });
 	});
 
 	test('each folder is listed on its own', async () => {
@@ -3705,7 +3716,7 @@ describe('listCommands', () => {
 		expect(listings.map(({ projectDir }) => projectDir).sort()).toEqual([first, second].sort());
 		listings.find(({ projectDir }) => projectDir === first)!.answer(listed);
 		listings.find(({ projectDir }) => projectDir === second)!.answer([]);
-		expect(await Promise.all(answers)).toEqual([{ commands }, { commands: [] }]);
+		expect(await Promise.all(answers)).toEqual([{ commands }, { commands: [btw] }]);
 	});
 
 	test('a listing that takes over 20 s fails with an error that says so, is told to end its Claude Code, and the folder lists again only once that Claude Code has ended', async () => {
