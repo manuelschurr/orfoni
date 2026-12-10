@@ -1,7 +1,7 @@
 <script lang="ts">
 	import type { Effort, PermissionMode, ProjectDir } from '@orfoni/protocol';
 	import type { HubClient, Result } from '../hub-client.svelte';
-	import { rememberModel } from '../last-model';
+	import { lastEffort, rememberStart } from '../last-start';
 	import FolderField from './FolderField.svelte';
 	import { folderName, titleFrom } from './format';
 	import ModelEffortFields from './ModelEffortFields.svelte';
@@ -18,7 +18,7 @@
 	let folder = $state('');
 	let prompt = $state('');
 	let model = $state('');
-	let effort = $state<Effort | ''>('');
+	let effort = $state<Effort>(lastEffort());
 	let permissionMode = $state<PermissionMode>('auto');
 	let busy = $state(false);
 	let error = $state<string | null>(null);
@@ -62,10 +62,10 @@
 				prompt: prompt.trim() || undefined,
 				title: titleFrom(prompt),
 				model,
-				effort: effort || undefined,
+				effort,
 				permissionMode,
 			});
-			rememberModel(model);
+			rememberStart(model, effort);
 			prompt = '';
 			open = false;
 			onstarted(started);

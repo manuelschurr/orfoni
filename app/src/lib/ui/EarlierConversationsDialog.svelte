@@ -2,7 +2,7 @@
 	import { MAX_PAST_CONVERSATIONS, type Effort, type PastConversation, type PermissionMode } from '@orfoni/protocol';
 	import { tick, untrack } from 'svelte';
 	import type { HubClient, HubRequestError, Result } from '../hub-client.svelte';
-	import { rememberModel } from '../last-model';
+	import { lastEffort, rememberStart } from '../last-start';
 	import { ago, conversationPrompt, conversationTitle, folderName, relativeTime, searchConversations } from './format';
 	import ModelEffortFields from './ModelEffortFields.svelte';
 	import PermissionModeField from './PermissionModeField.svelte';
@@ -18,7 +18,7 @@
 	let search = $state('');
 	let chosen = $state.raw<PastConversation | null>(null);
 	let model = $state('');
-	let effort = $state<Effort | ''>('');
+	let effort = $state<Effort>(lastEffort());
 	let permissionMode = $state<PermissionMode>('auto');
 	let busy = $state(false);
 	let error = $state<string | null>(null);
@@ -85,8 +85,8 @@
 		busy = true;
 		error = null;
 		try {
-			const started = await client.continueConversation({ projectDir: folder, claudeSessionId: chosen.claudeSessionId, model, effort: effort || undefined, permissionMode });
-			rememberModel(model);
+			const started = await client.continueConversation({ projectDir: folder, claudeSessionId: chosen.claudeSessionId, model, effort, permissionMode });
+			rememberStart(model, effort);
 			folder = null;
 			onstarted(started);
 		} catch (e) {

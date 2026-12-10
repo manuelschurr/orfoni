@@ -27,31 +27,31 @@ function shown(select: HTMLSelectElement): string | null {
 	return select.selectedOptions[0]?.textContent ?? null;
 }
 
-// Claude Code's default model is whatever /model last saved in a terminal, so orfoni names the model it starts a session on.
-test("a new session starts on a model it names, the first one offered until you have started one, and on Claude Code's default effort unless you pick another", async () => {
+// Claude Code's default model and effort are whatever /model and /effort last saved in a terminal, so orfoni names the ones it starts a session on.
+test('a new session starts on a model and effort the dialog names, the first model offered and High until you have started one', async () => {
 	const { client, transport } = await connectedClient([]);
 	render(NewSessionDialog, { client, open: true, onstarted: () => {} });
 	const model = screen.getByRole('combobox', { name: 'Model' }) as HTMLSelectElement;
 	const effort = screen.getByRole('combobox', { name: 'Effort' }) as HTMLSelectElement;
 	expect([...model.options].map((option) => option.textContent)).toEqual(['Opus', 'Fable', 'Sonnet', 'Haiku']);
-	expect([...effort.options].map((option) => option.textContent)).toEqual(["Claude Code's default", 'Low', 'Medium', 'High', 'Extra high', 'Max']);
+	expect([...effort.options].map((option) => option.textContent)).toEqual(['Low', 'Medium', 'High', 'Extra high', 'Max']);
 	expect(shown(model)).toBe('Opus');
-	expect(shown(effort)).toBe("Claude Code's default");
+	expect(shown(effort)).toBe('High');
 
 	await fireEvent.input(screen.getByLabelText('Folder', { exact: true }), { target: { value: '/root/projects/alpha' } });
 	await fireEvent.click(screen.getByRole('button', { name: 'Start session' }));
 	const [started] = transport.requests('startSession');
-	expect(started).toMatchObject({ projectDir: '/root/projects/alpha', model: 'opus' });
-	expect(started?.effort).toBeUndefined();
+	expect(started).toMatchObject({ projectDir: '/root/projects/alpha', model: 'opus', effort: 'high' });
 });
 
-test('the dialog starts on the model you last started a session with on this device, from any dialog, while Claude Code still offers it', async () => {
+test('the dialog starts on the model and effort you last started a session with on this device, the model while Claude Code still offers it', async () => {
 	const { client, transport } = await connectedClient([]);
 	transport.respond('listModels', { models: claudeModels });
 	await new Promise((resolve) => setTimeout(resolve, 0));
 	const onstarted = vi.fn();
 	const { unmount } = render(NewSessionDialog, { client, open: true, onstarted });
 	await fireEvent.change(screen.getByRole('combobox', { name: 'Model' }), { target: { value: 'claude-opus-4-8' } });
+	await fireEvent.change(screen.getByRole('combobox', { name: 'Effort' }), { target: { value: 'xhigh' } });
 	await fireEvent.input(screen.getByLabelText('Folder', { exact: true }), { target: { value: '/root/projects/alpha' } });
 	await fireEvent.click(screen.getByRole('button', { name: 'Start session' }));
 	transport.respond('startSession', { session: summary('s1'), needsTrust: false });
@@ -60,6 +60,7 @@ test('the dialog starts on the model you last started a session with on this dev
 
 	render(NewSessionDialog, { client, open: true, onstarted });
 	expect(shown(screen.getByRole('combobox', { name: 'Model' }) as HTMLSelectElement)).toBe('Opus 4.8');
+	expect(shown(screen.getByRole('combobox', { name: 'Effort' }) as HTMLSelectElement)).toBe('Extra high');
 });
 
 test('a remembered model Claude Code no longer offers gives way to the first one it lists, and one it lists after the dialog opened is picked then', async () => {

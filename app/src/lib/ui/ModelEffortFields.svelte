@@ -1,9 +1,9 @@
 <script lang="ts">
 	import { Effort, type ClaudeModel } from '@orfoni/protocol';
-	import { lastModel } from '../last-model';
+	import { lastModel } from '../last-start';
 	import { effortLabel, modelRows } from './format';
 
-	let { model = $bindable(), effort = $bindable(), models }: { model: string; effort: Effort | ''; models: readonly ClaudeModel[] | null } = $props();
+	let { model = $bindable(), effort = $bindable(), models }: { model: string; effort: Effort; models: readonly ClaudeModel[] | null } = $props();
 	const rows = $derived(modelRows(models));
 	const main = $derived(rows.filter((row) => !row.more));
 	const more = $derived(rows.filter((row) => row.more));
@@ -32,7 +32,6 @@
 	<label class="row">
 		<span>Effort</span>
 		<select class="field" bind:value={effort}>
-			<option value="">Claude Code's default</option>
 			{#each Effort.options as level (level)}<option value={level}>{effortLabel[level]}</option>{/each}
 		</select>
 	</label>

@@ -76,24 +76,23 @@ test('the port dialog says what happens where the session runs now, starts on Au
 	expect(dialog.hasAttribute('open')).toBe(false);
 });
 
-test("the port dialog offers the model and effort, starting on the first model and Claude Code's default effort, ports with the ones you pick, and remembers the model only once a port went through", async () => {
+test('the port dialog offers the model and effort, starting on the first model and High, ports with the ones you pick, and remembers them only once a port went through', async () => {
 	const { transport } = await shown();
 	const dialog = await openPortDialog();
 	const model = within(dialog).getByRole('combobox', { name: 'Model' }) as HTMLSelectElement;
 	const effort = within(dialog).getByRole('combobox', { name: 'Effort' }) as HTMLSelectElement;
 	expect([...model.options].map((option) => option.textContent)).toEqual(['Opus', 'Fable', 'Sonnet', 'Haiku']);
-	expect([...effort.options].map((option) => option.textContent)).toEqual(["Claude Code's default", 'Low', 'Medium', 'High', 'Extra high', 'Max']);
+	expect([...effort.options].map((option) => option.textContent)).toEqual(['Low', 'Medium', 'High', 'Extra high', 'Max']);
 	expect(model.selectedOptions[0]?.textContent).toBe('Opus');
-	expect(effort.selectedOptions[0]?.textContent).toBe("Claude Code's default");
+	expect(effort.selectedOptions[0]?.textContent).toBe('High');
 
 	await fireEvent.change(model, { target: { value: 'haiku' } });
 	await fireEvent.click(within(dialog).getByRole('button', { name: 'Port session' }));
-	const [refused] = transport.requests('portSession');
-	expect(refused).toMatchObject({ model: 'haiku' });
-	expect(refused?.effort).toBeUndefined();
+	expect(transport.requests('portSession')).toMatchObject([{ model: 'haiku', effort: 'high' }]);
 	transport.fail('portSession', 'not_ready', 'process 1172033 is busy');
 	await vi.waitFor(() => expect(within(dialog).getByRole('alert')).toBeTruthy());
 	expect(localStorage.getItem('orfoni.lastModel')).toBeNull();
+	expect(localStorage.getItem('orfoni.lastEffort')).toBeNull();
 
 	await fireEvent.change(model, { target: { value: 'sonnet' } });
 	await fireEvent.change(effort, { target: { value: 'max' } });
@@ -101,6 +100,7 @@ test("the port dialog offers the model and effort, starting on the first model a
 	expect(transport.requests('portSession')[1]).toMatchObject({ pid: 1172033, claudeSessionId: swarm.claudeSessionId, model: 'sonnet', effort: 'max', permissionMode: 'auto' });
 	transport.respond('portSession', { session: summary('p1', 'idle', { title: 'swarm-73', projectDir: swarm.projectDir }), needsTrust: false });
 	await vi.waitFor(() => expect(localStorage.getItem('orfoni.lastModel')).toBe('sonnet'));
+	expect(localStorage.getItem('orfoni.lastEffort')).toBe('max');
 });
 
 test('the port dialog says how a session outside tmux ends', async () => {

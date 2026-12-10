@@ -1,7 +1,7 @@
 <script lang="ts">
 	import type { Effort, OtherSession, PermissionMode } from '@orfoni/protocol';
 	import type { HubClient, HubRequestError, Result } from '../hub-client.svelte';
-	import { rememberModel } from '../last-model';
+	import { lastEffort, rememberStart } from '../last-start';
 	import ChatView from './ChatView.svelte';
 	import { otherEnding, otherName, otherPlace, otherStatus } from './format';
 	import ModelEffortFields from './ModelEffortFields.svelte';
@@ -17,7 +17,7 @@
 	}: { client: HubClient; narrow?: boolean; onback?: () => void; onported: (ported: Result<'portSession'>) => void; onfiles?: () => void; filesShown?: boolean } = $props();
 	let dialog: HTMLDialogElement | undefined = $state();
 	let model = $state('');
-	let effort = $state<Effort | ''>('');
+	let effort = $state<Effort>(lastEffort());
 	let permissionMode = $state<PermissionMode>('auto');
 	let porting = $state(false);
 	let error = $state<string | null>(null);
@@ -50,8 +50,8 @@
 		porting = true;
 		error = null;
 		try {
-			const ported = await client.port(view.session, { model, effort: effort || undefined, permissionMode });
-			rememberModel(model);
+			const ported = await client.port(view.session, { model, effort, permissionMode });
+			rememberStart(model, effort);
 			dialog?.close();
 			onported(ported);
 		} catch (e) {
