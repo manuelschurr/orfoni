@@ -5,6 +5,7 @@ import {
 	HubStatus,
 	ChatItem,
 	ChatList,
+	ClaudeModel,
 	MemoryReport,
 	OtherSession,
 	PastConversation,
@@ -54,6 +55,7 @@ const results = {
 	forkSession: started,
 	renameSession: z.object({ session: SessionSummary }),
 	listCommands: z.object({ commands: z.array(SlashCommand) }),
+	listModels: z.object({ models: z.array(ClaudeModel) }),
 	listOtherSessions: z.array(OtherSession),
 	openOtherSession: z.object({ session: OtherSession, chat: ChatList }),
 	portSession: z.object({ session: SessionSummary, needsTrust: z.boolean() }),
@@ -207,6 +209,8 @@ export class HubClient {
 	changes = $state.raw<Change[]>([]);
 	// The slash commands of each folder, listed once per connection. A folder whose listing is under way or failed has none.
 	commands = $state.raw(new Map<string, SlashCommand[]>());
+	// The models Claude Code's /model picker offers, listed with each connection, which keeps the last list until the next one arrives. Null while none has, and with a hub too old to list them.
+	models = $state.raw<ClaudeModel[] | null>(null);
 	// Counts the moments a new release may be out, each connection to the hub and each release the hub announces, so the app looks for its update then.
 	releaseHints = $state(0);
 	// What each session's message box holds while it is closed.
@@ -372,6 +376,10 @@ export class HubClient {
 			this.releaseHints++;
 			// A hub from before 0.3.22 knows no such request, and that hub announces no releases anyway.
 			this.request('watchReleases', {}).catch(() => {});
+			this.request('listModels', {}).then(
+				({ models }) => (this.models = models),
+				() => {},
+			);
 			this.refresh().catch((error: Error) => {
 				// A lost link loads again when it comes back, so only a failure while still connected would leave the list empty for good.
 				if (this.status.kind === 'connected') this.problem = `Loading the sessions failed: ${error.message}`;

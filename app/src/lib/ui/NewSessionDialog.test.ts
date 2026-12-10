@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, within } from '@testing-library/svelte';
 import { expect, test, vi } from 'vitest';
-import { connectedClient, stubDialogs } from '../testing';
+import { claudeModels, connectedClient, stubDialogs } from '../testing';
 import NewSessionDialog from './NewSessionDialog.svelte';
 
 stubDialogs();
@@ -51,6 +51,20 @@ test('a new session starts with the model and effort you pick', async () => {
 	await fireEvent.input(screen.getByLabelText('Folder', { exact: true }), { target: { value: '/root/projects/alpha' } });
 	await fireEvent.click(screen.getByRole('button', { name: 'Start session' }));
 	expect(transport.requests('startSession')).toMatchObject([{ projectDir: '/root/projects/alpha', model: 'fable', effort: 'xhigh', permissionMode: 'auto' }]);
+});
+
+test('once the hub lists the models Claude Code offers, the dialog offers them as its /model picker does, the older ones under More models, each starting the session on its own value', async () => {
+	const { client, transport } = await connectedClient([]);
+	transport.respond('listModels', { models: claudeModels });
+	await new Promise((resolve) => setTimeout(resolve, 0));
+	render(NewSessionDialog, { client, open: true, onstarted: () => {} });
+	const model = screen.getByRole('combobox', { name: 'Model' }) as HTMLSelectElement;
+	expect([...model.options].map((option) => option.textContent)).toEqual(["Claude Code's default", 'Opus 5.5', 'Fable 5.2', 'Sonnet 5.5', 'Haiku 5.5', 'Fable 5.1', 'Opus 4.8', 'Opus 4.7']);
+	expect([...model.querySelectorAll('optgroup[label="More models"] option')].map((option) => option.textContent)).toEqual(['Fable 5.1', 'Opus 4.8', 'Opus 4.7']);
+	await fireEvent.change(model, { target: { value: 'claude-opus-4-8' } });
+	await fireEvent.input(screen.getByLabelText('Folder', { exact: true }), { target: { value: '/root/projects/alpha' } });
+	await fireEvent.click(screen.getByRole('button', { name: 'Start session' }));
+	expect(transport.requests('startSession')).toMatchObject([{ projectDir: '/root/projects/alpha', model: 'claude-opus-4-8' }]);
 });
 
 test('the earlier conversations of the folder open from the dialog, which asks for a folder first and starts nothing', async () => {

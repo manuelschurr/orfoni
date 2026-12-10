@@ -1,30 +1,44 @@
-import { Effort, modelName, modelNames, PermissionMode, withUploadNames, type ChatItem, type OtherSession, type PastConversation, type SessionStateKind, type SessionSummary, type WindowStart } from '@orfoni/protocol';
+import { Effort, modelName, modelNames, PermissionMode, plainModel, withUploadNames, type ChatItem, type ClaudeModel, type OtherSession, type PastConversation, type SessionStateKind, type SessionSummary, type WindowStart } from '@orfoni/protocol';
 import type { SavedFile } from '../device-files';
 import type { Transfer } from '../files.svelte';
 
-// The aliases claude takes with --model and /model.
-export const models = ['fable', 'opus', 'sonnet', 'haiku'] as const;
-export type ModelAlias = (typeof models)[number];
-export const modelLabel: Record<ModelAlias, string> = { fable: 'Fable', opus: 'Opus', sonnet: 'Sonnet', haiku: 'Haiku' };
+// A model a select offers: claude takes `value` with --model, and `runs` says whether a session that reports a model ID runs on it. `more` puts it under More models.
+export interface ModelRow {
+	value: string;
+	name: string;
+	more: boolean;
+	runs(id: string): boolean;
+}
+
+// claude's aliases for the latest model of each family, which the selects offer while the hub has listed no models of Claude Code's. An alias matches any model of its family.
+const aliases = { fable: 'Fable', opus: 'Opus', sonnet: 'Sonnet', haiku: 'Haiku' };
+
+export function modelRows(listed: readonly ClaudeModel[] | null): ModelRow[] {
+	if (listed === null) return Object.entries(aliases).map(([alias, name]) => ({ value: alias, name, more: false, runs: (id) => id.split(/[^a-z0-9]+/).includes(alias) }));
+	return listed.map(({ value, id, name, more }) => ({ value, name, more, runs: (reported) => plainModel(reported) === plainModel(id) }));
+}
+
 export const effortLabel: Record<Effort, string> = { low: 'Low', medium: 'Medium', high: 'High', xhigh: 'Extra high', max: 'Max' };
 // The words the new session dialog uses for the modes.
 export const modeLabel: Record<PermissionMode, string> = { auto: 'Auto', default: 'Manual', acceptEdits: 'Accept edits', plan: 'Plan' };
 
-// What a select shows for a value Claude Code reports. A reported value that matches none of the options leads them.
+// What a select shows for a value Claude Code reports. A reported value that matches none of the options leads them, and `more` goes in a group of its own after them.
 export interface Choices {
 	value: string;
 	options: { value: string; label: string }[];
+	more?: { value: string; label: string }[];
 }
 
-// Claude Code reports a model ID, such as claude-opus-5-5[1m], with a display name, which the select shows also when the ID matches no alias.
+// Claude Code reports a model ID, such as claude-opus-5-5[1m], with a display name, which the select shows for the model the session runs on, also when no row offers it.
 const unknown = { value: '', label: 'Unknown' };
 
-export function modelChoices(model: { id: string; name: string } | null): Choices {
-	if (model === null) return { value: '', options: [unknown, ...models.map((alias) => ({ value: alias, label: modelLabel[alias] }))] };
-	const words = model.id.split(/[^a-z0-9]+/);
-	const current = models.find((alias) => words.includes(alias));
-	const options = models.map((alias) => ({ value: alias, label: alias === current ? model.name : modelLabel[alias] }));
-	return current ? { value: current, options } : { value: '', options: [{ value: '', label: model.name }, ...options] };
+export function modelChoices(model: { id: string; name: string } | null, rows: readonly ModelRow[]): Choices {
+	const current = model === null ? undefined : rows.find((row) => row.runs(model.id));
+	const option = (row: ModelRow) => ({ value: row.value, label: row === current && model ? model.name : row.name });
+	const options = rows.filter((row) => !row.more).map(option);
+	const more = rows.filter((row) => row.more).map(option);
+	if (model === null) return { value: '', options: [unknown, ...options], more };
+	return current ? { value: current.value, options, more } : { value: '', options: [{ value: '', label: model.name }, ...options], more };
 }
 
 export function effortChoices(level: string | null): Choices {

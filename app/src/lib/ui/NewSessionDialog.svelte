@@ -2,7 +2,7 @@
 	import type { Effort, PermissionMode, ProjectDir } from '@orfoni/protocol';
 	import type { HubClient, Result } from '../hub-client.svelte';
 	import FolderField from './FolderField.svelte';
-	import { folderName, titleFrom, type ModelAlias } from './format';
+	import { folderName, titleFrom } from './format';
 	import ModelEffortFields from './ModelEffortFields.svelte';
 	import PermissionModeField from './PermissionModeField.svelte';
 
@@ -16,7 +16,7 @@
 	let dirs = $state<ProjectDir[]>([]);
 	let folder = $state('');
 	let prompt = $state('');
-	let model = $state<ModelAlias | ''>('');
+	let model = $state('');
 	let effort = $state<Effort | ''>('');
 	let permissionMode = $state<PermissionMode>('auto');
 	let busy = $state(false);
@@ -96,7 +96,7 @@
 			<span>First message</span>
 			<textarea class="field" rows="4" bind:value={prompt} placeholder="What should Claude do?"></textarea>
 		</label>
-		<ModelEffortFields bind:model bind:effort />
+		<ModelEffortFields bind:model bind:effort models={client.models} />
 		<PermissionModeField bind:value={permissionMode} />
 		{#if error}<p class="error" role="alert">{error}</p>{/if}
 		<div class="buttons">

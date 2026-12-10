@@ -1,7 +1,18 @@
-import { ClaudeSessionId, SessionId, type OtherSession, type SessionStateKind, type SessionSummary } from '@orfoni/protocol';
+import { ClaudeSessionId, SessionId, type ClaudeModel, type OtherSession, type SessionStateKind, type SessionSummary } from '@orfoni/protocol';
 import { FakeDeviceFiles } from './device-files';
 import { FakeTransport } from './fake-transport';
 import { HubClient } from './hub-client.svelte';
+
+// Some of the models Claude Code 2.1.341 offered on 2026-12-10, as the hub lists them.
+export const claudeModels: ClaudeModel[] = [
+	{ value: 'opus', id: 'claude-opus-5-5', name: 'Opus 5.5', more: false },
+	{ value: 'fable', id: 'claude-fable-5-2', name: 'Fable 5.2', more: false },
+	{ value: 'sonnet', id: 'claude-sonnet-5-5', name: 'Sonnet 5.5', more: false },
+	{ value: 'haiku', id: 'claude-haiku-5-5', name: 'Haiku 5.5', more: false },
+	{ value: 'claude-fable-5-1', id: 'claude-fable-5-1', name: 'Fable 5.1', more: true },
+	{ value: 'claude-opus-4-8', id: 'claude-opus-4-8', name: 'Opus 4.8', more: true },
+	{ value: 'claude-opus-4-7', id: 'claude-opus-4-7', name: 'Opus 4.7', more: true },
+];
 
 export function otherSession(pid: number, changes: Partial<OtherSession> = {}): OtherSession {
 	return {

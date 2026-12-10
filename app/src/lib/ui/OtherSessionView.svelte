@@ -2,7 +2,7 @@
 	import type { Effort, OtherSession, PermissionMode } from '@orfoni/protocol';
 	import type { HubClient, HubRequestError, Result } from '../hub-client.svelte';
 	import ChatView from './ChatView.svelte';
-	import { otherEnding, otherName, otherPlace, otherStatus, type ModelAlias } from './format';
+	import { otherEnding, otherName, otherPlace, otherStatus } from './format';
 	import ModelEffortFields from './ModelEffortFields.svelte';
 	import PermissionModeField from './PermissionModeField.svelte';
 
@@ -15,7 +15,7 @@
 		filesShown = false,
 	}: { client: HubClient; narrow?: boolean; onback?: () => void; onported: (ported: Result<'portSession'>) => void; onfiles?: () => void; filesShown?: boolean } = $props();
 	let dialog: HTMLDialogElement | undefined = $state();
-	let model = $state<ModelAlias | ''>('');
+	let model = $state('');
 	let effort = $state<Effort | ''>('');
 	let permissionMode = $state<PermissionMode>('auto');
 	let porting = $state(false);
@@ -115,7 +115,7 @@
 			<h2 id="port-title">Port "{otherName(session)}" into orfoni?</h2>
 			<p>{otherEnding(session)} and continues the conversation here as a new orfoni session.</p>
 			<p>Anything typed there but not sent is lost. If the session is open on claude.ai, it disappears there and comes back once the new session starts.</p>
-			<ModelEffortFields bind:model bind:effort />
+			<ModelEffortFields bind:model bind:effort models={client.models} />
 			<PermissionModeField bind:value={permissionMode} />
 			{#if error}<p class="error" role="alert">{error}</p>{/if}
 			<div class="buttons">

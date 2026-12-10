@@ -1,7 +1,7 @@
 import type { SessionSummary, TaskItem } from '@orfoni/protocol';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { expect, test, vi } from 'vitest';
-import { connectedClient, spoken, stubDialogs, summary } from '../testing';
+import { claudeModels, connectedClient, spoken, stubDialogs, summary } from '../testing';
 import SessionHeader from './SessionHeader.svelte';
 
 stubDialogs();
@@ -39,6 +39,10 @@ function chosen(name: string): string {
 
 function options(name: string): (string | null)[] {
 	return [...select(name).options].map((option) => option.textContent);
+}
+
+function grouped(name: string, label: string): (string | null)[] {
+	return [...select(name).querySelectorAll(`optgroup[label="${label}"] option`)].map((option) => option.textContent);
 }
 
 async function pick(name: string, value: string): Promise<void> {
@@ -151,6 +155,34 @@ test('a new model restarts the session on its alias, and shows under the name Cl
 	report({ model: { id: 'claude-sonnet-5-5', name: 'Sonnet 5.5' } });
 	expect(chosen('Model')).toBe('Sonnet 5.5');
 	expect(options('Model')).toEqual(['Fable', 'Opus', 'Sonnet 5.5', 'Haiku']);
+	expect(note()).toBeNull();
+});
+
+// Claude Code's own picker folds the older models behind More models.
+test('once the hub lists the models Claude Code offers, the header offers them in its order, the older ones under More models, and shows the one the session runs on as itself', async () => {
+	const { transport } = await header({ state: 'idle', model: { id: 'claude-opus-4-8', name: 'Opus 4.8' }, effort: 'xhigh' });
+	expect(options('Model')).toEqual(['Fable', 'Opus 4.8', 'Sonnet', 'Haiku']);
+	transport.respond('listModels', { models: claudeModels });
+	await waitFor(() => expect(options('Model')).toEqual(['Opus 5.5', 'Fable 5.2', 'Sonnet 5.5', 'Haiku 5.5', 'Fable 5.1', 'Opus 4.8', 'Opus 4.7']));
+	expect(grouped('Model', 'More models')).toEqual(['Fable 5.1', 'Opus 4.8', 'Opus 4.7']);
+	expect(chosen('Model')).toBe('Opus 4.8');
+	expect(select('Model').value).toBe('claude-opus-4-8');
+	await pick('Model', 'opus');
+	expect(transport.requests('relaunchSession')).toMatchObject([{ sessionId: 's1', model: 'opus' }]);
+	expect(note()).toBe('Restarting on Opus 5.5');
+});
+
+test('a model from More models restarts the session on its full ID, and a context window of a million tokens still finds its row', async () => {
+	const { transport, report, session } = await header({ state: 'idle', model: { id: 'claude-opus-5-5[1m]', name: 'Opus 5.5 (1M context)' }, effort: 'xhigh' });
+	transport.respond('listModels', { models: claudeModels });
+	await waitFor(() => expect(chosen('Model')).toBe('Opus 5.5 (1M context)'));
+	expect(select('Model').value).toBe('opus');
+	await pick('Model', 'claude-opus-4-7');
+	expect(transport.requests('relaunchSession')).toMatchObject([{ sessionId: 's1', model: 'claude-opus-4-7' }]);
+	expect(note()).toBe('Restarting on Opus 4.7');
+	transport.respond('relaunchSession', { session });
+	report({ model: { id: 'claude-opus-4-7', name: 'Opus 4.7' } });
+	expect(chosen('Model')).toBe('Opus 4.7');
 	expect(note()).toBeNull();
 });
 

@@ -2,7 +2,7 @@
 	import { MAX_PAST_CONVERSATIONS, type Effort, type PastConversation, type PermissionMode } from '@orfoni/protocol';
 	import { tick, untrack } from 'svelte';
 	import type { HubClient, HubRequestError, Result } from '../hub-client.svelte';
-	import { ago, conversationPrompt, conversationTitle, folderName, relativeTime, searchConversations, type ModelAlias } from './format';
+	import { ago, conversationPrompt, conversationTitle, folderName, relativeTime, searchConversations } from './format';
 	import ModelEffortFields from './ModelEffortFields.svelte';
 	import PermissionModeField from './PermissionModeField.svelte';
 
@@ -16,7 +16,7 @@
 	let loadError = $state<string | null>(null);
 	let search = $state('');
 	let chosen = $state.raw<PastConversation | null>(null);
-	let model = $state<ModelAlias | ''>('');
+	let model = $state('');
 	let effort = $state<Effort | ''>('');
 	let permissionMode = $state<PermissionMode>('auto');
 	let busy = $state(false);
@@ -104,7 +104,7 @@
 			<h2 id="{id}-title">Continue "{conversationTitle(chosen)}"</h2>
 			<p class="lead">A new orfoni session in {folderName(folder ?? '')} picks this conversation up where it ended {ago(chosen.lastModified, now)}.</p>
 			{#if prompt}<p class="first">{prompt}</p>{/if}
-			<ModelEffortFields bind:model bind:effort />
+			<ModelEffortFields bind:model bind:effort models={client.models} />
 			<PermissionModeField bind:value={permissionMode} />
 			{#if error}<p class="error" role="alert">{error}</p>{/if}
 			<div class="buttons">

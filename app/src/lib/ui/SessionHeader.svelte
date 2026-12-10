@@ -2,7 +2,7 @@
 	import type { SessionSummary } from '@orfoni/protocol';
 	import { tick } from 'svelte';
 	import type { Change, HubClient, Result, Setting } from '../hub-client.svelte';
-	import { apiErrorNote, bytes, effortChoices, effortLabel, limitNote, modeChoices, modeLabel, modelChoices, modelLabel, modelSwitchNote, oomKills, sessionState, sessionTitle, tasksDone, titleFrom, type Choices } from './format';
+	import { apiErrorNote, bytes, effortChoices, effortLabel, limitNote, modeChoices, modeLabel, modelChoices, modelRows, modelSwitchNote, oomKills, sessionState, sessionTitle, tasksDone, titleFrom, type Choices } from './format';
 
 	let {
 		client,
@@ -56,6 +56,7 @@
 	// Read anew with each report of the session, which is when a limit, an API error, or its continue changes.
 	const halted = $derived(session.limit ? limitNote(session.limit, Date.now()) : session.apiError ? apiErrorNote(session.apiError, Date.now()) : null);
 	const switched = $derived(modelSwitchNote(session.modelSwitch));
+	const models = $derived(modelRows(client.models));
 	const changes = $derived(client.changes.filter((change) => change.sessionId === session.id));
 	const restarting = $derived(changes.some((change) => change.phase !== 'unreported'));
 	const notes: Record<Change['phase'], (to: string) => string> = {
@@ -65,7 +66,7 @@
 	};
 
 	function label({ setting, to }: Change): string {
-		const labels: Record<Setting, Record<string, string>> = { model: modelLabel, effort: effortLabel, mode: modeLabel };
+		const labels: Record<Setting, Record<string, string>> = { model: Object.fromEntries(models.map((row) => [row.value, row.name])), effort: effortLabel, mode: modeLabel };
 		return labels[setting][to] ?? to;
 	}
 
@@ -299,7 +300,7 @@
 			<!-- Last in the row, so a note that comes and goes moves nothing else. -->
 			<!-- A model that reports no effort shows none, and a session that has reported nothing yet shows both as unknown. -->
 			{#if session.model || takesChanges}
-				{@render setting('model', 'Model', modelChoices(session.model))}
+				{@render setting('model', 'Model', modelChoices(session.model, models))}
 				{#if session.effort !== null || session.model === null}{@render setting('effort', 'Effort', effortChoices(session.effort))}{/if}
 			{/if}
 			{#if session.permissionMode || takesChanges}{@render setting('mode', 'Permissions', modeChoices(session.permissionMode))}{/if}
@@ -326,6 +327,11 @@
 				onchange={(event) => void change(name, event.currentTarget, choices.value)}
 			>
 				{#each choices.options as option (option.value)}<option value={option.value}>{option.label}</option>{/each}
+				{#if choices.more?.length}
+					<optgroup label="More models">
+						{#each choices.more as option (option.value)}<option value={option.value}>{option.label}</option>{/each}
+					</optgroup>
+				{/if}
 			</select>
 		</span>
 	</label>
