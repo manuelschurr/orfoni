@@ -110,6 +110,18 @@
 			// A paste is left to the browser, which pastes into xterm's text area, and xterm sends that on as a paste, so no permission to read the clipboard is needed.
 			return action === null;
 		});
+		// Claude Code takes the mouse, selects what you drag over, and copies it when you let go, which tmux passes on as OSC 52 and xterm.js would drop. What a program copies goes to the clipboard, and a request to read the clipboard gets nothing, so no program on the server sees what you copied.
+		term.parser.registerOscHandler(52, (data) => {
+			const payload = data.slice(data.indexOf(';') + 1);
+			if (payload === '' || payload === '?') return true;
+			try {
+				const text = new TextDecoder().decode(Uint8Array.from(atob(payload), (char) => char.charCodeAt(0)));
+				void navigator.clipboard.writeText(text).catch(() => {});
+			} catch {
+				// Not base64, so nothing to copy.
+			}
+			return true;
+		});
 		// A right click on selected text copies it, as in Windows Terminal, and otherwise opens the menu it always did.
 		const rightClick = (event: MouseEvent) => {
 			if (!term.hasSelection()) return;

@@ -242,3 +242,21 @@ test('Ctrl+Shift+C with nothing selected neither reaches the program nor empties
 		vi.unstubAllGlobals();
 	}
 });
+
+test('what a program copies, such as a selection Claude Code made with the mouse, reaches the clipboard, and a request to read the clipboard gets no answer', async () => {
+	const writeText = vi.fn(() => Promise.resolve());
+	vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
+	try {
+		const { written, print } = await openPanel(false);
+		const base64 = btoa(String.fromCharCode(...new TextEncoder().encode('❯ Grüße from tmux')));
+		print(`\x1b]52;;${base64}\x07`);
+		await vi.waitFor(() => expect(writeText).toHaveBeenCalledWith('❯ Grüße from tmux'));
+		print('\x1b]52;c;?\x07\x1b]52;c;not base64!\x07\x1b]52;c;\x07');
+		print('after');
+		await new Promise((resolve) => setTimeout(resolve, 50));
+		expect(writeText).toHaveBeenCalledTimes(1);
+		expect(written.filter((data) => data.includes(']52'))).toEqual([]);
+	} finally {
+		vi.unstubAllGlobals();
+	}
+});
