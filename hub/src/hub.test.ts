@@ -6,6 +6,7 @@ import type { SDKSessionInfo, SessionMessage } from '@anthropic-ai/claude-agent-
 import { FILE_CHUNK_BYTES, MAX_FILE_BYTES, MAX_FOLDER_ENTRIES, sentFileRef, type ChatItem, type ClaudeSessionId, type ClientRequest, type FileChunk, type FolderListing, type HubMessage, type HubStatus, type OtherSession, type PastConversation, type SessionId, type SessionSummary } from '@orfoni/protocol';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { documentName, Hub, type HubOptions } from './hub.js';
+import { Registry } from './others.js';
 import { hookSettings } from './settings.js';
 import type { AsideAnswer, AsideRequest } from './aside.js';
 import type { ApiKey, SummaryClient } from './summaries.js';
@@ -313,6 +314,7 @@ beforeEach(() => {
 afterEach(() => {
 	hub.close();
 	vi.useRealTimers();
+	vi.restoreAllMocks();
 });
 
 describe('startSession', () => {
@@ -3025,11 +3027,13 @@ describe('refusals', () => {
 		const client = await startHub();
 		const { id, claude } = await onOpus(client);
 		writeStat(1000, '1');
+		const running = vi.spyOn(Registry.prototype, 'running');
 		await refuse(id, claude, OPUS_5_5);
 		await untilRealTime(() => fake.of('killSession').length > 0);
 		await client.ok('stopSession', { sessionId: id });
 		rmSync(join(dir, 'root/proc/1000'), { recursive: true, force: true });
-		await step(1000);
+		// The hub reads /proc for real while it waits for Claude Code to exit. A read that was on its way when the process went still finds it, and once it comes back after the jump in fake time, it finds the deadline passed too. So time jumps only once the hub has seen the process gone.
+		await stepUntil(() => running.mock.calls.some(([pid], call) => pid === 1000 && running.mock.settledResults[call]?.type === 'fulfilled' && running.mock.settledResults[call]?.value === false));
 		await vi.advanceTimersByTimeAsync(600_000);
 		expect(launches()).toHaveLength(1);
 		expect(client.session(id)).toMatchObject({ state: 'offline' });
