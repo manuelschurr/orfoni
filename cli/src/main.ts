@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { z } from 'zod';
-import { ChatItem, ErrorCode, HubStatus, parseHubMessage, SessionSummary, type ClientRequest, type HubMessage, type SessionId } from '@orfoni/protocol';
+import { ChatList, ErrorCode, HubStatus, parseHubMessage, SessionSummary, type ChatItem, type ClientRequest, type HubMessage, type SessionId } from '@orfoni/protocol';
 import { matchSession, parseArgs, usage, type Command } from './args.js';
 import { formatChatItem, formatPlan, formatSession } from './format.js';
 
@@ -9,7 +9,7 @@ type Method = ClientRequest['method'];
 type Params<M extends Method> = Omit<Extract<ClientRequest, { method: M }>, 'id' | 'method'>;
 
 const Started = z.object({ session: SessionSummary, needsTrust: z.boolean() });
-const Opened = z.object({ session: SessionSummary, chat: z.array(ChatItem) });
+const Opened = z.object({ session: SessionSummary, chat: ChatList });
 
 class HubError extends Error {
 	constructor(
@@ -105,7 +105,7 @@ async function run(hub: Connection, command: Command): Promise<void> {
 			const sessionId = await findSession(hub, command.session);
 			let itemsBeforeHistory: ChatItem[] | null = [];
 			hub.listen((message) => {
-				if (message.type !== 'chatItem' || message.sessionId !== sessionId) return;
+				if (message.type !== 'chatItem' || message.sessionId !== sessionId || message.item === null) return;
 				if (message.item.kind === 'assistant' && !message.item.done) return;
 				if (itemsBeforeHistory) itemsBeforeHistory.push(message.item);
 				else console.log(formatChatItem(message.item));

@@ -168,7 +168,7 @@ Each session has two terminal actions. Terminal opens the session's own pane, so
 
 ## Messages between the app and the hub
 
-The app and the hub exchange newline-delimited JSON over the control channel. The shared `protocol` package defines every message as a TypeScript type, and both sides parse incoming JSON into those types where it arrives. Requests from the app include listing projects and sessions, opening a session with its history, sending a message, answering a request, interrupting a turn, starting, stopping, and renaming a session, opening a shell, listing a session's folder, and reading a piece of a file. Events from the hub include state changes, new chat messages, new lines of a reply, pending requests, withdrawn requests, new summaries, and memory readings.
+The app and the hub exchange newline-delimited JSON over the control channel. The shared `protocol` package defines every message as a TypeScript type, and both sides parse incoming JSON into those types where it arrives. Requests from the app include listing projects and sessions, opening a session with its history, sending a message, answering a request, interrupting a turn, starting, stopping, and renaming a session, opening a shell, listing a session's folder, and reading a piece of a file. Events from the hub include state changes, new chat messages, new lines of a reply, pending requests, withdrawn requests, new summaries, and memory readings. A client drops a chat item it cannot read, such as one of a kind added after it was built, and keeps the rest of the chat, because the protocol has no version handshake and a hub usually runs ahead of the installed apps.
 
 ## Memory guardrails
 

@@ -75,6 +75,18 @@ describe('HubClient', () => {
 		expect(client.chats.get(a1.id)).toEqual([user('u1', 'hello'), assistant('m1', 'Hello there', true)]);
 	});
 
+	test('a chat item of a kind this app does not know drops out, and the chat around it opens and grows', async () => {
+		await connect();
+		const selecting = client.select(a1.id);
+		transport.respond('openSession', { session: a1, chat: [user('u1', 'hello'), { kind: 'hologram', id: 'h1' }, assistant('m1', 'Hi', true)] });
+		await selecting;
+		transport.line(JSON.stringify({ type: 'chatItem', sessionId: a1.id, item: { kind: 'hologram', id: 'h2' } }));
+		transport.push({ type: 'chatItem', sessionId: a1.id, item: user('u2', 'again') });
+		expect(client.chats.get(a1.id)).toEqual([user('u1', 'hello'), assistant('m1', 'Hi', true), user('u2', 'again')]);
+		expect(client.openError).toBeNull();
+		expect(client.problem).toBeNull();
+	});
+
 	test('tool calls and requests update in place by their own identity', async () => {
 		await connect();
 		await open(a1);

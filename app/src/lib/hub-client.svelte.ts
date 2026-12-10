@@ -4,6 +4,7 @@ import {
 	FolderListing,
 	HubStatus,
 	ChatItem,
+	ChatList,
 	MemoryReport,
 	OtherSession,
 	PastConversation,
@@ -39,7 +40,7 @@ const started = z.object({ session: SessionSummary, needsTrust: z.boolean(), mem
 const results = {
 	listSessions: z.array(SessionSummary),
 	startSession: started,
-	openSession: z.object({ session: SessionSummary, chat: z.array(ChatItem) }),
+	openSession: z.object({ session: SessionSummary, chat: ChatList }),
 	send: done,
 	decide: z.object({ outcome: z.enum(['allowed', 'denied', 'answered', 'approved', 'rejected']) }),
 	interrupt: done,
@@ -54,7 +55,7 @@ const results = {
 	renameSession: z.object({ session: SessionSummary }),
 	listCommands: z.object({ commands: z.array(SlashCommand) }),
 	listOtherSessions: z.array(OtherSession),
-	openOtherSession: z.object({ session: OtherSession, chat: z.array(ChatItem) }),
+	openOtherSession: z.object({ session: OtherSession, chat: ChatList }),
 	portSession: z.object({ session: SessionSummary, needsTrust: z.boolean() }),
 	listPastConversations: z.object({ conversations: z.array(PastConversation) }),
 	continueConversation: started,
@@ -501,6 +502,7 @@ export class HubClient {
 			}
 			case 'chatItem': {
 				const { sessionId, item } = message;
+				if (item === null) return;
 				this.loading.get(sessionId)?.items.push(item);
 				const chat = this.chats.get(sessionId);
 				if (chat) this.chats = new Map(this.chats).set(sessionId, upsert(chat, item));

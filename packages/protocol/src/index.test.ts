@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { ClaudeSessionId, FILE_CHUNK_BYTES, FileChunk, HubStatus, joinFolderPath, MAX_DOCUMENT_BYTES, MAX_IMAGE_BYTES, messageParts, modelName, modelNames, parseClientRequest, parseHubMessage, PastConversation, plainModel, ProtocolError, sentFileRef, SessionSummary, withUploadNames, type HubMessage } from './index.js';
+import { ChatList, ClaudeSessionId, FILE_CHUNK_BYTES, FileChunk, HubStatus, joinFolderPath, MAX_DOCUMENT_BYTES, MAX_IMAGE_BYTES, messageParts, modelName, modelNames, parseClientRequest, parseHubMessage, PastConversation, plainModel, ProtocolError, sentFileRef, SessionSummary, withUploadNames, type HubMessage } from './index.js';
 
 function expectBadMessage(line: string) {
 	try {
@@ -186,6 +186,12 @@ test('a tool item keeps the files a call sent as far as this app can read them',
 	expect(parseHubMessage(line({ caption: null, render: true, files: [file] }))).toMatchObject({ item: { sent: { caption: null, render: true, files: [file] } } });
 	expect(parseHubMessage(line({ caption: null, render: true, files: [{ ...file, state: 'teleported' }] }))).toMatchObject({ item: { sent: { files: [{ state: 'original' }] } } });
 	expect(parseHubMessage(line({ caption: null, files: 'many' }))).toEqual({ type: 'chatItem', sessionId: 's', item: { kind: 'tool', toolUseId: 't1', name: 'SendUserFile', status: 'done' } });
+});
+
+test('a client drops a chat item it cannot read and keeps the rest of the chat', () => {
+	const notice = { kind: 'notice', id: 'n1', text: 'The limit has reset, so orfoni sends continue.', at: 1 };
+	expect(ChatList.parse([notice, { kind: 'hologram', id: 'h1' }, { kind: 'user', id: 'u1' }])).toEqual([notice]);
+	expect(parseHubMessage(JSON.stringify({ type: 'chatItem', sessionId: 's', item: { kind: 'hologram', id: 'h1' } }))).toEqual({ type: 'chatItem', sessionId: 's', item: null });
 });
 
 test('a notice tells a client what to show about a session, and only kinds the app knows', () => {

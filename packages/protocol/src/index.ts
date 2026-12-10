@@ -231,6 +231,14 @@ export const ChatItem = z.discriminatedUnion('kind', [
 ]);
 export type ChatItem = z.infer<typeof ChatItem>;
 
+// A client drops a chat item it cannot read, such as one of a kind a later hub added, so that the item costs it that item and not the whole chat, as a strict list cost the installed 0.3.20 app every session with a subagent's report on 2026-11-06.
+export const ChatList = z.array(z.unknown()).transform((items) =>
+	items.flatMap((item) => {
+		const read = ChatItem.safeParse(item);
+		return read.success ? [read.data] : [];
+	}),
+);
+
 export const Decision = z.discriminatedUnion('type', [
 	z.object({ type: z.literal('allow') }),
 	z.object({ type: z.literal('allow_always') }),
@@ -423,7 +431,8 @@ export const HubMessage = z.union([
 	z.object({ type: z.literal('response'), id, ok: z.literal(true), result: z.unknown() }),
 	z.object({ type: z.literal('response'), id, ok: z.literal(false), error: z.object({ code: ErrorCode, message: z.string() }) }),
 	z.object({ type: z.literal('sessionUpdated'), session: SessionSummary }),
-	z.object({ type: z.literal('chatItem'), sessionId: SessionId, item: ChatItem }),
+	// An item the client cannot read arrives as null, which the client drops, as it does in a chat list.
+	z.object({ type: z.literal('chatItem'), sessionId: SessionId, item: ChatItem.nullable().catch(null) }),
 	z.object({ type: z.literal('sessionRemoved'), sessionId: SessionId }),
 	z.object({ type: z.literal('otherSessions'), sessions: z.array(OtherSession) }),
 	// Something a person following the session would want to hear about, which each client shows when its window is not in front.
