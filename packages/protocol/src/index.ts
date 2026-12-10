@@ -228,6 +228,8 @@ export const ChatItem = z.discriminatedUnion('kind', [
 		text: z.string(),
 		at: z.number(),
 	}),
+	// A side question you asked with /btw. Claude answers it from the conversation so far, without tools, and neither the question nor the answer joins the conversation, as with /btw in Claude Code's terminal. The text is the answer once Claude has given it, or why there is none.
+	z.object({ kind: z.literal('aside'), id: z.string(), question: z.string(), status: z.enum(['asking', 'answered', 'failed']), text: z.string(), at: z.number() }),
 ]);
 export type ChatItem = z.infer<typeof ChatItem>;
 

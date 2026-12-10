@@ -107,6 +107,7 @@ async function run(hub: Connection, command: Command): Promise<void> {
 			hub.listen((message) => {
 				if (message.type !== 'chatItem' || message.sessionId !== sessionId || message.item === null) return;
 				if (message.item.kind === 'assistant' && !message.item.done) return;
+				if (message.item.kind === 'aside' && message.item.status === 'asking') return;
 				if (itemsBeforeHistory) itemsBeforeHistory.push(message.item);
 				else console.log(formatChatItem(message.item));
 			});

@@ -7,6 +7,7 @@ import { FILE_CHUNK_BYTES, MAX_FILE_BYTES, MAX_FOLDER_ENTRIES, sentFileRef, type
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { documentName, Hub, type HubOptions } from './hub.js';
 import { hookSettings } from './settings.js';
+import type { AsideAnswer, AsideRequest } from './aside.js';
 import type { ApiKey, SummaryClient } from './summaries.js';
 import { AttachError, type Tmux } from './tmux.js';
 import type { WindowExchange } from './window-start.js';
@@ -221,6 +222,8 @@ let fake: ReturnType<typeof fakeTmux>;
 let hub: Hub;
 let logs: string[];
 let listings: Listing[];
+// The side questions the hub asked, each with a way to give its answer.
+let asides: (AsideRequest & { answer(answer: AsideAnswer): void })[];
 let history: { claudeSessionId: ClaudeSessionId; projectDir: string }[];
 let transcript: SessionMessage[];
 let transcripts: Map<string, SessionMessage[]>;
@@ -263,6 +266,7 @@ async function startHub(tmux = fakeTmux(), options: Partial<HubOptions> = {}): P
 			const ended = new Promise<void>((resolve) => (end = resolve));
 			return { commands: new Promise((answer, fail) => listings.push({ projectDir, signal, answer, fail, end })), ended };
 		},
+		askAside: (request) => new Promise((answer) => asides.push({ ...request, answer })),
 		listConversations: async (projectDir) => conversations.get(projectDir) ?? [],
 		startWindow: async () => {
 			exchanges.push(Date.now());
@@ -298,6 +302,7 @@ beforeEach(() => {
 	summaryPrompts = [];
 	kills = [];
 	listings = [];
+	asides = [];
 	exchanges = [];
 	exchange = () => ({ plan: { fiveHour: { resetsAt: Date.now() + 5 * 3600_000, usedPercent: 0 }, sevenDay: null }, problem: null, limited: false });
 	writeMeminfo(6 * GB);
@@ -458,6 +463,81 @@ describe('notices', () => {
 		await hub.hook(id, body('PreToolUse', claude, { tool_name: 'PushNotification', tool_input: { message: 'Node 5 failed to flash.', status: 'proactive' }, tool_use_id: 'toolu_push' }));
 		await hub.hook(id, body('Stop', claude));
 		expect(notices(client).map(({ kind, title, body: text }) => [kind, title, text])).toEqual([['push', 'Flash the boards', 'Node 5 failed to flash.']]);
+	});
+});
+
+describe('/btw', () => {
+	const asideItems = (client: TestClient, id: SessionId) => client.chat(id).filter((item) => item?.kind === 'aside');
+
+	test('shows the question in the chat at once, types nothing into Claude Code, and shows the answer once Claude gives it', async () => {
+		const client = await startHub();
+		const { id, claude } = await ready(client);
+		transcript = recordedConversation();
+		hub.status(id, statusLine({ model: { id: 'claude-opus-5-5[1m]', display_name: 'Opus 5.5' }, effort: { level: 'high' } }));
+		expect(await client.request('send', { sessionId: id, text: '/btw  what does the parser return?\n' })).toMatchObject({ ok: true });
+		expect(fake.of('submit')).toEqual([]);
+		expect(asideItems(client, id)).toEqual([{ kind: 'aside', id: expect.stringMatching(/^aside-/), question: 'what does the parser return?', status: 'asking', text: '', at: T0 + 2000 }]);
+		await untilRealTime(() => asides.length === 1);
+		expect(asides[0]).toMatchObject({ projectDir: PROJECT, conversation: claude, model: 'claude-opus-5-5[1m]', effort: 'high', question: 'what does the parser return?' });
+		asides[0]!.answer({ status: 'answered', text: 'A **tree** of nodes.' });
+		await untilRealTime(() => asideItems(client, id).length === 2);
+		expect(asideItems(client, id)[1]).toMatchObject({ status: 'answered', text: 'A **tree** of nodes.' });
+		expect(client.state(id)).toBe('idle');
+	});
+
+	test('a session can be asked while Claude waits for an approval, which a message cannot', async () => {
+		const client = await startHub();
+		const { id, claude } = await ready(client);
+		void hub.hook(id, body('PermissionRequest', claude));
+		expect(await client.request('send', { sessionId: id, text: '/btw is this command safe?' })).toMatchObject({ ok: true });
+		expect(asideItems(client, id)).toMatchObject([{ question: 'is this command safe?', status: 'asking' }]);
+		expect(client.state(id)).toBe('needs_approval');
+	});
+
+	test('a session that has sent Claude nothing yet asks without a conversation, and a failure shows as the answer', async () => {
+		const client = await startHub();
+		const { id } = await ready(client);
+		await client.ok('send', { sessionId: id, text: '/btw what is 2 + 2?' });
+		await untilRealTime(() => asides.length === 1);
+		expect(asides[0]).toMatchObject({ conversation: null });
+		asides[0]!.answer({ status: 'failed', text: 'API Error: 529 Overloaded' });
+		await untilRealTime(() => asideItems(client, id).length === 2);
+		expect(asideItems(client, id)[1]).toMatchObject({ status: 'failed', text: 'API Error: 529 Overloaded' });
+	});
+
+	test('a /btw without a question is refused and leaves the chat as it was', async () => {
+		const client = await startHub();
+		const { id } = await ready(client);
+		expect(await client.request('send', { sessionId: id, text: '/btw   ' })).toMatchObject({ ok: false, error: { code: 'bad_message', message: expect.stringContaining('Type a question after /btw') } });
+		expect(asideItems(client, id)).toEqual([]);
+		expect(asides).toEqual([]);
+	});
+
+	test('/btw behind an image goes to Claude Code as plain text, and /btwx is another command', async () => {
+		const client = await startHub();
+		const { id, claude } = await ready(client);
+		const sent = client.request('send', { sessionId: id, text: '/btw what is this?', images: [{ type: 'image/png', data: Buffer.from('a screenshot').toString('base64') }] });
+		await untilRealTime(() => fake.of('submit').length === 1);
+		await hub.hook(id, body('UserPromptSubmit', claude, { prompt: '[Image #1] /btw what is this?' }));
+		expect(await sent).toMatchObject({ ok: true });
+		expect(await client.request('send', { sessionId: id, text: '/btwx' })).toMatchObject({ ok: true });
+		expect(fake.of('submit').map((call) => call[1])).toEqual(['/btw what is this?', '/btwx']);
+		expect(asides).toEqual([]);
+	});
+
+	test('the answer to a question asked before a /clear stays out of the conversation that follows', async () => {
+		const client = await startHub();
+		const { id } = await ready(client);
+		await client.ok('send', { sessionId: id, text: '/btw what changed?' });
+		await untilRealTime(() => asides.length === 1);
+		const fresh = randomUUID();
+		await hub.hook(id, body('SessionStart', fresh, { source: 'clear' }));
+		const opened = (await client.ok('openSession', { sessionId: id })) as { chat: ChatItem[] };
+		expect(opened.chat).toEqual([]);
+		asides[0]!.answer({ status: 'answered', text: 'Nothing.' });
+		await vi.advanceTimersByTimeAsync(0);
+		await new Promise((resolve) => setImmediate(resolve));
+		expect(asideItems(client, id)).toHaveLength(1);
 	});
 });
 

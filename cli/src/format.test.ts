@@ -13,6 +13,13 @@ describe('formatChatItem', () => {
 		expect(formatChatItem({ kind: 'assistant', id: 'a1', text: 'Done.', done: true })).toBe('claude: Done.');
 	});
 
+	test('prints a side question, and its answer or why there is none once it has one', () => {
+		const aside = { kind: 'aside', id: 'aside-1', question: 'what does it return?', text: '', at: 0 } as const;
+		expect(formatChatItem({ ...aside, status: 'asking' })).toBe('btw: what does it return?');
+		expect(formatChatItem({ ...aside, status: 'answered', text: 'A tree.' })).toBe('btw: what does it return?\nclaude: A tree.');
+		expect(formatChatItem({ ...aside, status: 'failed', text: 'API Error: 529' })).toBe('btw: what does it return?\nfailed: API Error: 529');
+	});
+
 	test('prints a pending approval with its input on the next line', () => {
 		const line = formatChatItem({ kind: 'approval', requestId, toolName: 'Bash', input: { command: 'rm -rf dist' }, status: 'pending' });
 		expect(line).toBe('approval req-1: Bash\n{"command":"rm -rf dist"}');

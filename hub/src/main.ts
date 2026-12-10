@@ -2,6 +2,7 @@ import { connect } from 'node:net';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { getSessionMessages, listSessions } from '@anthropic-ai/claude-agent-sdk';
+import { askAside } from './aside.js';
 import { listenClients } from './client-server.js';
 import { listCommands } from './commands.js';
 import { listenHooks } from './hook-server.js';
@@ -36,6 +37,7 @@ async function daemon(): Promise<void> {
 		claudeTasksDir: join(homedir(), '.claude/tasks'),
 		kill: (pid, signal) => process.kill(pid, signal),
 		listCommands,
+		askAside,
 		// orfoni shows a git worktree as a folder of its own, and claude --resume leaves out the conversations the Agent SDK, claude -p or a background session ran.
 		listConversations: (projectDir) => listSessions({ dir: projectDir, includeWorktrees: false, includeProgrammatic: false }),
 		startWindow: () => startWindow(join(stateDir, 'window-start')),

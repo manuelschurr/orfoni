@@ -33,6 +33,7 @@ import {
 } from '@orfoni/protocol';
 import { z } from 'zod';
 import { parseActivity, type Activity } from './activity.js';
+import { asideQuestion, type AsideAnswer, type AsideRequest } from './aside.js';
 import { dialogOpensOnNo } from './dialog.js';
 import { readChunk, type FileSource } from './file-read.js';
 import { privateDir, writePrivate } from './files.js';
@@ -123,6 +124,8 @@ export interface HubOptions {
 	kill(pid: number, signal: NodeJS.Signals): void;
 	// commands settles once Claude Code has listed them, and ended once every process the listing started has ended.
 	listCommands(projectDir: string, signal: AbortSignal): { commands: Promise<ClaudeCommand[]>; ended: Promise<void> };
+	// Claude's answer to a side question about a conversation, as /btw asks it in Claude Code's terminal, or why there is none. It never rejects.
+	askAside(request: AsideRequest): Promise<AsideAnswer>;
 	// The conversations in Claude Code's history of a folder, as claude --resume offers them there.
 	listConversations(projectDir: string): Promise<SDKSessionInfo[]>;
 	// A short exchange with Claude on the plan the sessions run on, which starts a 5-hour window when none is running.
@@ -907,6 +910,8 @@ export class Hub {
 	private async send(session: Session, text: string, images: MessageImage[] = [], documents: MessageDocument[] = [], settings: ClaudeSettings = reportedSettings(session)): Promise<void> {
 		// Slash commands and bash mode do not always fire UserPromptSubmit, so only plain text waits for it. Behind an image or a file, a slash is plain text.
 		const attached = images.length > 0 || documents.length > 0;
+		const question = attached ? null : asideQuestion(text);
+		if (question !== null) return this.ask(session, question);
 		const confirmable = attached || (!text.startsWith('/') && !text.startsWith('!'));
 		this.assertTakesInput(session);
 		const uploads = await this.saveUploads(images, documents);
@@ -940,6 +945,27 @@ export class Hub {
 			throw error instanceof AttachError ? new HubError('not_delivered', error.message) : error;
 		});
 		if (!(await delivered)) throw new HubError('not_delivered', `Claude Code did not confirm the message within ${DELIVERY_TIMEOUT_MS / 1000} s`);
+	}
+
+	// Claude Code shows the answer to /btw in its terminal and nowhere else, so the hub asks the question itself. The question shows in the chat at once and the answer once Claude has given it, which leaves the message box free meanwhile, and Claude can be asked while it works or waits on you.
+	private ask(session: Session, question: string): void {
+		if (question === '') throw new HubError('bad_message', 'Type a question after /btw, such as /btw what does this function return?');
+		const id = `aside-${randomUUID()}`;
+		this.apply(session, { kind: 'aside_asked', id, question, at: Date.now() });
+		const { model, effort } = reportedSettings(session);
+		void this.asideConversation(session)
+			.then((conversation) => this.options.askAside({ projectDir: session.projectDir, conversation, model, effort, question }))
+			.catch((error: Error): AsideAnswer => ({ status: 'failed', text: error.message }))
+			.then((answer) => {
+				if (this.sessions.get(session.id) === session) this.apply(session, { kind: 'aside_answered', id, answer, at: Date.now() });
+			});
+	}
+
+	// A session that has sent Claude nothing yet has no transcript to resume, and a fork has only the conversation it came from until its first message.
+	private async asideConversation(session: Session): Promise<ClaudeSessionId | null> {
+		const { claudeSessionId } = session.model;
+		const own = await this.options.readHistory(claudeSessionId, session.projectDir);
+		return own.some((message) => message.type !== 'system') ? claudeSessionId : (session.inherited?.from ?? null);
 	}
 
 	private uploadsDir(): string {

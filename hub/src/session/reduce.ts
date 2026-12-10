@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { modelName, modelNames, plainModel, withUploadNames, type ChatItem, type ClaudeSessionId, type PermissionMode, type RequestId, type RequestOutcome, type SessionStateKind, type TaskItem } from '@orfoni/protocol';
 import { z } from 'zod';
 import type { Activity } from '../activity.js';
+import type { AsideAnswer } from '../aside.js';
 import type { HookEvent } from '../hooks/events.js';
 import type { PaneMemory } from '../memory.js';
 import type { StatusLine } from '../status-line.js';
@@ -80,7 +81,9 @@ export type SessionInput =
 	| { kind: 'limit_planned'; resetsAt: number | null; continueAt: number | null; note?: string; at: number }
 	| { kind: 'refusal_read'; model: string | null; at: number }
 	| { kind: 'continuing'; at: number }
-	| { kind: 'continue_dropped'; note: string; at: number };
+	| { kind: 'continue_dropped'; note: string; at: number }
+	| { kind: 'aside_asked'; id: string; question: string; at: number }
+	| { kind: 'aside_answered'; id: string; answer: AsideAnswer; at: number };
 
 type ToolItem = Extract<ChatItem, { kind: 'tool' }>;
 type AssistantItem = Extract<ChatItem, { kind: 'assistant' }>;
@@ -380,5 +383,14 @@ function step(model: SessionModel, input: SessionInput): SessionModel {
 		}
 		case 'continue_dropped':
 			return noticed({ ...model, continuing: false, refusal: null }, input.note, at);
+		// A side question changes nothing about the session, since Claude Code keeps it out of the conversation.
+		case 'aside_asked':
+			return { ...model, chat: [...model.chat, { kind: 'aside', id: input.id, question: input.question, status: 'asking', text: '', at }] };
+		// The answer to a question asked before a /clear has no place in the conversation that followed.
+		case 'aside_answered': {
+			const index = model.chat.findIndex((item) => item.kind === 'aside' && item.id === input.id);
+			const asked = model.chat[index];
+			return asked?.kind === 'aside' ? { ...model, chat: model.chat.with(index, { ...asked, ...input.answer }) } : model;
+		}
 	}
 }

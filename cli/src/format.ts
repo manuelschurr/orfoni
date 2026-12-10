@@ -31,6 +31,8 @@ export function formatChatItem(item: ChatItem): string {
 		}
 		case 'plan':
 			return `plan ${item.requestId}${outcome(item.status)}:\n${item.plan}`;
+		case 'aside':
+			return item.status === 'asking' ? `btw: ${item.question}` : `btw: ${item.question}\n${item.status === 'answered' ? 'claude' : 'failed'}: ${item.text}`;
 	}
 }
 
