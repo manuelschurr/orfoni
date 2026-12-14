@@ -2922,6 +2922,73 @@ describe('API errors', () => {
 		await vi.advanceTimersByTimeAsync(1_200_000);
 		expect(continues()).toEqual([]);
 	});
+
+	// Claude Code 2.1.346 sums up a conversation in the background, about 54 minutes after its last turn or while one runs, and sends StopFailure under the session's own ID when the API drops that request, with nothing about it in the transcript.
+	function transcriptOf(claude: ClaudeSessionId, ...entries: object[]): string {
+		const path = join(dir, 'transcripts', `${claude}.jsonl`);
+		mkdirSync(join(dir, 'transcripts'), { recursive: true });
+		writeFileSync(path, entries.map((entry) => `${JSON.stringify(entry)}\n`).join(''));
+		return path;
+	}
+	const asked = { type: 'user', isSidechain: false, message: { role: 'user', content: 'hi' } };
+	const replied = { type: 'assistant', isSidechain: false, message: { role: 'assistant', stop_reason: 'end_turn', content: [{ type: 'text', text: 'Done.' }] } };
+	const calledTool = { type: 'assistant', isSidechain: false, message: { role: 'assistant', stop_reason: 'tool_use', content: [{ type: 'tool_use', id: 'toolu_1', name: 'Bash', input: {} }] } };
+	const dropped = { type: 'assistant', isSidechain: false, message: { model: '<synthetic>', role: 'assistant', stop_reason: 'stop_sequence', content: [{ type: 'text', text: LOST }] }, error: 'server_error', isApiErrorMessage: true };
+	const ignored = (id: SessionId) => `orfoni-hub: session ${id} reported server_error for no turn of its own, so it stands as it did`;
+
+	test('a failure Claude Code reports after the turn has ended changes nothing and gets no continue', async () => {
+		const client = await startHub();
+		const { id, claude } = await ready(client);
+		await hub.hook(id, body('UserPromptSubmit', claude, { prompt: 'hi' }));
+		await hub.hook(id, body('Stop', claude));
+		await hub.hook(id, body('StopFailure-docs-example', claude, { error: 'server_error', last_assistant_message: LOST, transcript_path: transcriptOf(claude, asked, replied) }));
+		await step(3000);
+		expect(client.session(id)).toMatchObject({ state: 'answered', apiError: null });
+		expect(notices(client, id)).toEqual([]);
+		expect(failedNotices(client)).toEqual([]);
+		await vi.advanceTimersByTimeAsync(1_200_000);
+		expect(continues()).toEqual([]);
+		expect(logs).toContain(ignored(id));
+	});
+
+	test('a failure reported after a turn that failed does not plan another continue', async () => {
+		const client = await startHub();
+		const { id, claude } = await ready(client);
+		await fail(id, claude, 'hi', 'authentication_failed');
+		await hub.hook(id, body('StopFailure-docs-example', claude, { error: 'server_error', last_assistant_message: LOST, transcript_path: transcriptOf(claude, asked, { ...dropped, error: 'authentication_failed' }) }));
+		await vi.advanceTimersByTimeAsync(1_200_000);
+		expect(client.session(id)).toMatchObject({ state: 'failed', apiError: null });
+		expect(continues()).toEqual([]);
+	});
+
+	test('a failure reported during a turn that goes on changes nothing, keeps an open approval, and gets no continue, also when an earlier turn failed', async () => {
+		const client = await startHub();
+		const working = await ready(client);
+		const asking = await ready(client);
+		const early = await ready(client);
+		for (const { id, claude } of [working, asking, early]) await hub.hook(id, body('UserPromptSubmit', claude, { prompt: 'hi' }));
+		void hub.hook(asking.id, body('PermissionRequest', asking.claude));
+		const transcripts = [[working, [asked, calledTool]], [asking, [asked, calledTool]], [early, [asked, dropped, asked]]] as const;
+		for (const [{ id, claude }, entries] of transcripts) await hub.hook(id, body('StopFailure-docs-example', claude, { error: 'server_error', last_assistant_message: LOST, transcript_path: transcriptOf(claude, ...entries) }));
+		await stepUntil(() => [working, asking, early].every(({ id }) => logs.includes(ignored(id))));
+		expect(client.session(working.id)).toMatchObject({ state: 'working', apiError: null });
+		expect(client.session(early.id)).toMatchObject({ state: 'working', apiError: null });
+		expect(client.session(asking.id)).toMatchObject({ state: 'needs_approval', apiError: null });
+		expect(client.chat(asking.id).at(-1)).toMatchObject({ kind: 'approval', status: 'pending' });
+		await vi.advanceTimersByTimeAsync(1_200_000);
+		expect(continues()).toEqual([]);
+	});
+
+	test('a turn whose transcript ends on the lost connection gets continue', async () => {
+		const client = await startHub();
+		const { id, claude } = await ready(client);
+		await hub.hook(id, body('UserPromptSubmit', claude, { prompt: 'hi' }));
+		await hub.hook(id, body('StopFailure-docs-example', claude, { error: 'server_error', last_assistant_message: LOST, transcript_path: transcriptOf(claude, asked, calledTool, dropped, { type: 'last-prompt' }) }));
+		await untilRealTime(() => client.state(id) === 'failed');
+		await untilContinues(client, id, 1);
+		expect(continues()).toEqual([[`orfoni-${id}`, 'continue']]);
+		expect(logs).toEqual([]);
+	});
 });
 
 describe('refusals', () => {

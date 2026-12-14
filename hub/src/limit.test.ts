@@ -127,26 +127,41 @@ describe('failedTurn', () => {
 
 	test('a transcript that does not end on a failed turn tells nothing yet, even when an earlier turn failed', async () => {
 		write(prompt, fiveHour, prompt, reply);
-		expect(await failedTurn(path)).toBeUndefined();
+		expect(await failedTurn(path)).toBeNull();
 		write(prompt, opusSynthetic, prompt, reply);
-		expect(await failedTurn(path)).toBeUndefined();
+		expect(await failedTurn(path)).toBeNull();
 		write(prompt);
-		expect(await failedTurn(path)).toBeUndefined();
+		expect(await failedTurn(path)).toBeNull();
+	});
+
+	test('a message after the failed turn starts another one, and one to a subagent does not', async () => {
+		write(prompt, fiveHour, turnDuration, prompt);
+		expect(await failedTurn(path)).toBeNull();
+		write(prompt, fiveHour, { ...prompt, isSidechain: true });
+		expect(await failedTurn(path)).toMatchObject({ kind: 'limit' });
+	});
+
+	test('a connection lost after a whole tool call, which the turn goes on from, is no failed turn', async () => {
+		write(prompt, { ...reply, message: { ...reply.message, model: '<synthetic>', stop_reason: 'tool_use', content: [{ type: 'text', text: 'API Error: Connection lost mid-response. The response above may be incomplete.' }] }, error: 'server_error', isApiErrorMessage: true });
+		expect(await failedTurn(path)).toBeNull();
+	});
+
+	test('a transcript that cannot be read tells nothing at all', async () => {
 		expect(await failedTurn(join(path, 'missing.jsonl'))).toBeUndefined();
 	});
 
 	test('a refusal whose own entry Claude Code has not written yet tells nothing yet', async () => {
 		write(prompt, opusRefused);
-		expect(await failedTurn(path)).toBeUndefined();
+		expect(await failedTurn(path)).toBeNull();
 		write(prompt, opusRefused, noFallback('claude-opus-5-5', '2.1.334'));
-		expect(await failedTurn(path)).toBeUndefined();
+		expect(await failedTurn(path)).toBeNull();
 	});
 
 	test("a subagent's entries in the transcript do not count as the turn's", async () => {
 		write(prompt, reply, { ...fiveHour, isSidechain: true });
-		expect(await failedTurn(path)).toBeUndefined();
+		expect(await failedTurn(path)).toBeNull();
 		write(prompt, reply, { ...opusSynthetic, isSidechain: true });
-		expect(await failedTurn(path)).toBeUndefined();
+		expect(await failedTurn(path)).toBeNull();
 	});
 
 	test('finds the entry at the end of a transcript far larger than the part it reads, and skips a line Claude Code is still writing', async () => {

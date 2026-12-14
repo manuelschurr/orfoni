@@ -129,7 +129,7 @@ The hub needs these hooks, configured in the user settings so they cover every s
 | `PreToolUse`, `PostToolUse`, `PostToolUseFailure` | Each tool call with its input and result |
 | `PermissionRequest` | Claude waits for an approval |
 | `TaskCreated`, `TaskCompleted` | Progress through Claude's task list |
-| `Stop`, `StopFailure` | The turn ended, with the final reply or the error |
+| `Stop`, `StopFailure` | The turn ended, with the final reply or the error. `StopFailure` also comes when a request of Claude Code's own failed, as API errors below describes |
 | `Notification` | With `notification_type` `idle_prompt`, that the session has waited 60 s for input, which corrects a session the hub still thinks is working |
 
 `MessageDisplay` holds each batch of text until the hook returns, so the hub answers it immediately and does its work afterwards. Its hook entry gets a short timeout, so a hub that hangs delays the terminal by seconds at most.
@@ -148,7 +148,7 @@ Each session has one state, and every event moves it to a defined next state. Th
 | `needs_answer` | Claude asked a question or wants a plan approved | `AskUserQuestion` or `ExitPlanMode` | an answer from the app or the terminal |
 | `answered` | The turn finished and you have not read the reply | `Stop`, an `idle_prompt` notification while `working` | you open the session |
 | `idle` | The turn finished and you have read the reply | you open an `answered` session, the terminal answers a request with No or Escape, an interrupt | `UserPromptSubmit` |
-| `failed` | The turn ended with an error | `StopFailure` | `UserPromptSubmit` |
+| `failed` | The turn ended with an error | `StopFailure` of a running turn that the transcript shows as failed | `UserPromptSubmit` |
 
 A message to an `offline` session whose transcript holds no conversation starts `claude` with a new `--session-id`. Both alternatives fail there: `claude --resume=<id>` prints "No conversation found" and exits 1, and `claude --session-id=<id>` prints "Session ID ... is already in use" and exits 1, because Claude Code wrote a transcript with only the session's title when it started (measured 2026-10-26).
 
@@ -272,6 +272,8 @@ Each milestone ends with a check on the real thing, not only tests.
 A turn that the API drops ends with `StopFailure` too, and the session sits at its prompt until someone writes. Between 2026-10-08 and 2026-11-12 Claude Code wrote such a failure 87 times into the transcripts on the VPS, every time as `server_error` with "API Error: Connection lost mid-response. The response above may be incomplete.", and in 58 of them the next thing Manuel wrote was Try again, Resume or Continue. The hub now does that for him (Manuel, 2026-11-12).
 
 Claude Code 2.1.322 names 13 errors for `StopFailure`. The hub sends continue after two, `server_error` and `overloaded`, because the API failed there and not the request: Claude Code sends `server_error` for a connection lost or a server error mid-response, and when it cannot reach the API. The others need you or a change first, or are the plan limit above: `rate_limit`, `authentication_failed`, `oauth_org_not_allowed`, `account_on_hold`, `verification_required`, `billing_error`, `invalid_request` (which covers a message a model refused, which Refusals below is about), `model_not_found`, `max_output_tokens`, `cloud_credential_error`, and `unknown`, under which Claude Code puts a gateway sign-in and any error it does not recognise.
+
+Not every `StopFailure` is a turn's. Claude Code 2.1.346 sums up a long conversation in the background, about 54 minutes after its last turn, shortly before the prompt cache expires, and also while a turn runs. When the API drops that request, it sends `StopFailure` with `server_error` under the session's own ID, as if a turn had failed. From 2026-12-10 to 2026-12-14 the hub took that for a failed turn at least six times and sent continue to sessions that had finished, and Claude then started on work nobody had asked for. So the hub ignores a failure while no turn runs. While one does, it counts the failure only when the transcript's last message on the main thread is the failed turn's entry, and reads it again for up to 1.6 s in case Claude Code has not written it yet. An error entry with `stop_reason: "tool_use"` is no end of a turn either: the connection dropped after a whole tool call, and the turn went on with that call all 24 times in the transcripts on the VPS. When the hook names no transcript of the session, or one the hub cannot read, a failure during a turn counts. The hub logs each failure it ignores.
 
 The first continue goes half a minute after the failure, which leaves time to stop the session. Claude Code has already retried a request the API refused before it gave up, so the hub waits two minutes after a continue that failed the same way, and ten after the second. After three in a row without a tool call or the end of a turn, the hub says so in the chat and stops until you write. The count is the one the plan limits keep, so continues after a limit and after an API error add up. A message, an interrupt, a new conversation or the end of Claude Code drops the planned continue, as with a limit, and the state file keeps it across a restart.
 

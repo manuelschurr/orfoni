@@ -155,6 +155,8 @@ interface Session {
 	inherited?: { from: ClaudeSessionId; messages: SessionMessage[] };
 	// A rename Claude Code has not heard of yet, since it was asking you something or was starting.
 	namePending?: boolean;
+	// The last message Claude Code took, which tells the turn it started from the ones after it.
+	lastPrompt?: HookEvent;
 }
 
 type ClaudeProcess = { kind: 'exited' } | { kind: 'launching'; createdAt: number | null } | { kind: 'running'; inputReadyAt: number };
@@ -252,6 +254,10 @@ function changed(fields: readonly (keyof SessionModel)[], before: SessionModel, 
 
 function waitsOnYou(state: SessionStateKind): boolean {
 	return state === 'needs_approval' || state === 'needs_answer';
+}
+
+function inTurn(state: SessionStateKind): boolean {
+	return state === 'working' || waitsOnYou(state);
 }
 
 function wantsSummary(before: SessionModel, after: SessionModel, input: SessionInput): boolean {
@@ -496,6 +502,7 @@ export class Hub {
 		if (mode.success) this.apply(session, { kind: 'permission_mode', mode: mode.data.permission_mode, at: Date.now() });
 		if (event.type === 'permission_request') return this.openRequest(session, event, closed);
 		if (event.type === 'tool_end' && holdsResponse(body)) await this.receiveAfterKeepingCopies(session, event);
+		else if (event.type === 'stop_failure') void this.receiveFailure(session, event);
 		else this.receive(session, event);
 		return {};
 	}
@@ -1265,24 +1272,35 @@ export class Hub {
 		return this.automation();
 	}
 
-	// Claude Code names the reset time of the limit a turn ran into, and the model that refused a message, only in the transcript.
-	private async readFailure(session: Session, { transcriptPath, claudeSessionId }: StopFailure): Promise<void> {
-		const { limit, refusal } = session.model;
+	// Claude Code 2.1.346 sends StopFailure under the session's own ID also when a request of its own fails, such as the summary it prepares in the background about 54 minutes after the last turn or while one runs. A continue would then start Claude on work nobody asked for, so only a running turn that the transcript shows as failed counts.
+	private async receiveFailure(session: Session, event: StopFailure): Promise<void> {
+		const { lastPrompt } = session;
+		const ignore = () => this.options.log(`orfoni-hub: session ${session.id} reported ${event.error} for no turn of its own, so it stands as it did`);
+		if (!inTurn(session.model.state)) return ignore();
 		let turn: FailedTurn | undefined;
 		// The hook names the file, which is the session's own when it is named after its conversation.
-		if (transcriptPath !== null && basename(transcriptPath) === `${claudeSessionId}.jsonl`) {
-			for (let tries = 0; tries < FAILURE_READ_TRIES && turn === undefined; tries++) {
-				if (tries > 0) await delay(FAILURE_READ_WAIT_MS);
-				turn = await failedTurn(transcriptPath);
+		if (event.transcriptPath !== null && basename(event.transcriptPath) === `${event.claudeSessionId}.jsonl`) {
+			let read = await failedTurn(event.transcriptPath);
+			for (let tries = 1; tries < FAILURE_READ_TRIES && read === null; tries++) {
+				await delay(FAILURE_READ_WAIT_MS);
+				read = await failedTurn(event.transcriptPath);
 			}
+			if (read === null) return ignore();
+			// The turn ended some other way meanwhile, or another one started, and what that one runs into is read on its own.
+			if (this.sessions.get(session.id) !== session || session.lastPrompt !== lastPrompt || !inTurn(session.model.state)) return;
+			turn = read;
 		}
-		if (this.sessions.get(session.id) !== session) return;
-		// A turn started since then, and what that one runs into is read on its own.
-		if (limit !== null && session.model.limit === limit) {
+		this.receive(session, event);
+		await this.followFailure(session, turn);
+	}
+
+	// Claude Code names the reset time of the limit a turn ran into, and the model that refused a message, only in the transcript.
+	private async followFailure(session: Session, turn: FailedTurn | undefined): Promise<void> {
+		if (session.model.limit !== null) {
 			if (turn === undefined) this.options.log(`orfoni-hub: session ${session.id} ran into a rate limit, and its transcript does not say when that resets, so orfoni sends it no continue`);
 			this.planContinue(session, turn?.kind === 'limit' ? turn.resetsAt : null);
 		}
-		if (refusal?.step === 'reading' && session.model.refusal === refusal) {
+		if (session.model.refusal?.step === 'reading') {
 			this.apply(session, { kind: 'refusal_read', model: turn?.kind === 'refusal' ? turn.model : null, at: Date.now() });
 			await this.switchModel(session);
 		}
@@ -1396,7 +1414,7 @@ export class Hub {
 		for (const requestId of this.requests.observe(session.id, event)) this.apply(session, { kind: 'request_closed', requestId, outcome: 'withdrawn', at });
 		this.apply(session, { kind: 'hook', event, at });
 		if (readsTasks(event)) void this.readTasks(session);
-		if (event.type === 'stop_failure' && (session.model.limit !== null || session.model.refusal?.step === 'reading')) void this.readFailure(session, event);
+		if (event.type === 'prompt') session.lastPrompt = event;
 		if (event.type === 'session_start' && session.claude.kind === 'launching') session.claude = { kind: 'running', inputReadyAt: at + INPUT_READY_DELAY_MS };
 		if (endsSession(event)) session.claude = { kind: 'exited' };
 		void this.tellName(session);

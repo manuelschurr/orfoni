@@ -15,8 +15,9 @@ const Reset = z.object({ resetsAt: z.number() });
 
 // Claude Code ends a turn that ran into a plan limit with an assistant entry of its own, which carries error "rate_limit" and the limit's reset time in seconds since the epoch: under quotaLimits from 2.1.265 on, and also under apiErrorParams from 2.1.319 on. It ends a turn that a model refused the same way, with error "invalid_request", stop_reason "refusal" and the model's ID under refusingModel (seen from 2.1.325 to 2.1.337). The hooks and the Agent SDK's transcript reader leave all of these out.
 const Entry = z.object({
-	type: z.literal('assistant'),
+	type: z.enum(['assistant', 'user']),
 	isSidechain: z.boolean().optional(),
+	message: z.object({ stop_reason: z.string().nullish() }).optional(),
 	error: z.string().optional(),
 	apiErrorParams: z.object({ rate_limit_info: z.unknown() }).optional(),
 	quotaLimits: z.unknown().optional(),
@@ -42,8 +43,8 @@ async function tail(path: string): Promise<string | null> {
 	}
 }
 
-// undefined when the transcript does not end on a failed turn, as while Claude Code has not written the failure yet, or cannot be read.
-export async function failedTurn(transcriptPath: string): Promise<FailedTurn | undefined> {
+// null when the transcript does not end on a failed turn, as while Claude Code has not written the failure yet or when something other than a turn failed, and undefined when it cannot be read.
+export async function failedTurn(transcriptPath: string): Promise<FailedTurn | null | undefined> {
 	const text = await tail(transcriptPath);
 	if (text === null) return undefined;
 	for (const line of text.split('\n').reverse()) {
@@ -56,8 +57,9 @@ export async function failedTurn(transcriptPath: string): Promise<FailedTurn | u
 		}
 		const entry = Entry.safeParse(raw);
 		if (!entry.success || entry.data.isSidechain) continue;
-		const { error, apiErrorParams, quotaLimits } = entry.data;
-		if (error === undefined) return undefined;
+		const { error, message, apiErrorParams, quotaLimits } = entry.data;
+		// A connection lost after a whole tool call leaves an error with stop_reason "tool_use", and the turn goes on with that call, as it did all 24 times in the transcripts on the VPS up to 2026-12-14.
+		if (error === undefined || message?.stop_reason === 'tool_use') return null;
 		if (error === 'rate_limit') {
 			for (const info of [apiErrorParams?.rate_limit_info, quotaLimits]) {
 				const reset = Reset.safeParse(info);
@@ -68,7 +70,7 @@ export async function failedTurn(transcriptPath: string): Promise<FailedTurn | u
 		const refusal = Refusal.safeParse(raw);
 		return refusal.success ? { kind: 'refusal', model: refusal.data.refusingModel } : { kind: 'other' };
 	}
-	return undefined;
+	return null;
 }
 
 // When the hub sends continue to a session that ran into a limit, or null when it does not: the setting is off, the reset time is unknown, or the continues before got Claude nowhere.
