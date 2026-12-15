@@ -3,7 +3,16 @@
 	import { lastActive } from '../hub-client.svelte';
 	import { continuesAt, oomKills, relativeTime, rowMemory, sessionState, shortTime, tasksDone } from './format';
 
-	let { session, title, selected, now, onselect }: { session: SessionSummary; title: string; selected: boolean; now: number; onselect: () => void } = $props();
+	let { session, title, selected, now, onselect, onmenu }: { session: SessionSummary; title: string; selected: boolean; now: number; onselect: () => void; onmenu?: (x: number, y: number) => void } = $props();
+
+	// A right click, a long press on a touch screen, or the menu key, which reports no point, so the menu then opens below the row.
+	function contextMenu(event: MouseEvent): void {
+		if (!onmenu) return;
+		event.preventDefault();
+		const pointed = event.clientX !== 0 || event.clientY !== 0;
+		const box = (event.currentTarget as HTMLElement).getBoundingClientRect();
+		onmenu(pointed ? event.clientX : box.left, pointed ? event.clientY : box.bottom);
+	}
 	const unread = $derived(session.state === 'answered');
 	const memory = $derived(rowMemory(session.memory));
 	const kills = $derived(session.memory?.oomKills ?? 0);
@@ -12,7 +21,7 @@
 	const continues = $derived(continuesAt(session));
 </script>
 
-<button class="row" class:unread data-session={session.id} aria-current={selected ? 'true' : undefined} onclick={onselect}>
+<button class="row" class:unread data-session={session.id} aria-current={selected ? 'true' : undefined} aria-haspopup={onmenu ? 'menu' : undefined} onclick={onselect} oncontextmenu={contextMenu}>
 	<span class="dot" data-state={session.state} aria-hidden="true"></span>
 	<span class="body">
 		<span class="line">

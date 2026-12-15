@@ -3,6 +3,7 @@
 	import { isRecent, type HubClient } from '../hub-client.svelte';
 	import { folderName, needsYou, sessionTitle } from './format';
 	import OtherSessionRow from './OtherSessionRow.svelte';
+	import SessionMenu from './SessionMenu.svelte';
 	import SessionRow from './SessionRow.svelte';
 	import StatusBar from './StatusBar.svelte';
 	import UpdateButton from './UpdateButton.svelte';
@@ -15,6 +16,10 @@
 		const timer = setInterval(() => (now = Date.now()), 30_000);
 		return () => clearInterval(timer);
 	});
+
+	// The session whose menu is open and where, which follows the session as the hub reports it and closes once it is gone.
+	let menu = $state<{ id: SessionSummary['id']; x: number; y: number } | null>(null);
+	const menuSession = $derived(menu ? client.sessions.get(menu.id) : undefined);
 
 	const OPEN_KEY = 'orfoni.sessionList.openFolders';
 	let open = $state(storedOpen());
@@ -66,6 +71,7 @@
 		title={sessionTitle(session, client.chats.get(session.id))}
 		selected={client.selected === session.id}
 		onselect={() => void client.select(session.id).catch(() => {})}
+		onmenu={(x, y) => (menu = { id: session.id, x, y })}
 	/>
 {/snippet}
 
@@ -125,6 +131,10 @@
 	</div>
 	<StatusBar {client} {onsettings} />
 </nav>
+
+{#if menu && menuSession}
+	<SessionMenu {client} session={menuSession} x={menu.x} y={menu.y} onclose={() => (menu = null)} />
+{/if}
 
 <style>
 	.sidebar {

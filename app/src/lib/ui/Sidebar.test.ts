@@ -267,3 +267,28 @@ test('the arrow keys stop at the folded line between the recent sessions and the
 	await fireEvent.keyDown(row(/^1 older/), { key: 'ArrowDown' });
 	expect(document.activeElement).toBe(row(/swarm-73/));
 });
+
+test('a right click on a session that is done offers Mark unread, which asks the hub and closes the menu', async () => {
+	const { client, transport } = await connectedClient([summary('done1', 'idle', { title: 'Finished session', stateSince: T })]);
+	render(Sidebar, { client, onnew: () => {} });
+	await fireEvent.contextMenu(row(/Finished session/), { clientX: 40, clientY: 60 });
+	const item = within(screen.getByRole('menu', { name: 'Session' })).getByRole('menuitem', { name: 'Mark unread' }) as HTMLButtonElement;
+	expect(item.disabled).toBe(false);
+	await fireEvent.click(item);
+	expect(transport.requests('markUnread')).toEqual([expect.objectContaining({ sessionId: 'done1' })]);
+	transport.respond('markUnread', {});
+	await vi.waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+});
+
+test('the menu of a session that works offers Mark unread disabled, and Escape or a click elsewhere closes it', async () => {
+	const { client, transport } = await connectedClient([summary('busy1', 'working', { title: 'Busy session', stateSince: T })]);
+	render(Sidebar, { client, onnew: () => {} });
+	await fireEvent.contextMenu(row(/Busy session/), { clientX: 40, clientY: 60 });
+	expect((screen.getByRole('menuitem', { name: 'Mark unread' }) as HTMLButtonElement).disabled).toBe(true);
+	await fireEvent.keyDown(document, { key: 'Escape' });
+	expect(screen.queryByRole('menu')).toBeNull();
+	await fireEvent.contextMenu(row(/Busy session/), { clientX: 40, clientY: 60 });
+	await fireEvent.pointerDown(document.body);
+	expect(screen.queryByRole('menu')).toBeNull();
+	expect(transport.requests('markUnread')).toEqual([]);
+});
