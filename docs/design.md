@@ -146,7 +146,7 @@ Each session has one state, and every event moves it to a defined next state. Th
 | `working` | A turn is running | `UserPromptSubmit`, a request answered from the app or with Yes in the terminal | a request, `Stop`, `StopFailure`, an interrupt, an `idle_prompt` notification |
 | `needs_approval` | Claude waits for permission to use a tool | `PermissionRequest` | an answer from the app or the terminal |
 | `needs_answer` | Claude asked a question or wants a plan approved | `AskUserQuestion` or `ExitPlanMode` | an answer from the app or the terminal |
-| `answered` | The turn finished and you have not read the reply | `Stop`, an `idle_prompt` notification while `working` | you open the session |
+| `answered` | The turn finished and you have not read the reply, or you marked the session unread | `Stop`, an `idle_prompt` notification while `working`, Mark unread on an `idle` session | you open the session |
 | `idle` | The turn finished and you have read the reply | you open an `answered` session, the terminal answers a request with No or Escape, an interrupt | `UserPromptSubmit` |
 | `failed` | The turn ended with an error | `StopFailure` of a running turn that the transcript shows as failed | `UserPromptSubmit` |
 

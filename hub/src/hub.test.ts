@@ -1082,6 +1082,29 @@ describe('viewing', () => {
 	});
 });
 
+describe('markUnread', () => {
+	test('marks a session the app has open unread, and opening it again reads it', async () => {
+		const client = await startHub();
+		const watcher = new TestClient(hub);
+		const { id, claude } = await ready(client);
+		await client.ok('openSession', { sessionId: id });
+		await hub.hook(id, body('UserPromptSubmit', claude, { prompt: 'one' }));
+		await hub.hook(id, body('Stop', claude));
+		expect(watcher.state(id)).toBe('idle');
+		await client.ok('markUnread', { sessionId: id });
+		expect(watcher.state(id)).toBe('answered');
+		await client.ok('openSession', { sessionId: id });
+		expect(watcher.state(id)).toBe('idle');
+	});
+
+	test('refuses a session that works', async () => {
+		const client = await startHub();
+		const { id, claude } = await ready(client);
+		await hub.hook(id, body('UserPromptSubmit', claude, { prompt: 'one' }));
+		expect(await client.request('markUnread', { sessionId: id })).toMatchObject({ ok: false, error: { code: 'not_ready' } });
+	});
+});
+
 describe('summaries', () => {
 	test('a turn that ends is summarized from the conversation, and every client sees the summary on the session', async () => {
 		apiKey = { key: 'sk-test' };

@@ -3,7 +3,7 @@ import { describe, expect, test } from 'vitest';
 import type { Activity } from '../activity.js';
 import type { HookEvent } from '../hooks/events.js';
 import type { StatusLine } from '../status-line.js';
-import { emptySession, reduce, type SessionInput, type SessionModel } from './reduce.js';
+import { emptySession, reduce, unread, type SessionInput, type SessionModel } from './reduce.js';
 import { taskProgress } from './tasks.js';
 
 const first = ClaudeSessionId.parse('03e013df-1dd4-4168-8b32-2e3881a83f76');
@@ -550,6 +550,31 @@ describe('reduce', () => {
 		expect(model.state).toBe('idle');
 		expect(model.stateSince).toBe(4);
 		expect(model.viewing).toBe(true);
+	});
+
+	test('marking an idle session unread makes it answered until a client views it again', () => {
+		const marked = run(started, prompted, { kind: 'view_changed', viewing: true, at: 3 }, hook('stop', { lastAssistantMessage: 'done' }, 4), { kind: 'view_changed', viewing: false, at: 5 }, { kind: 'marked_unread', at: 6 });
+		expect(marked.state).toBe('answered');
+		expect(unread(marked)).toBe(true);
+		expect(reduce(marked, { kind: 'view_changed', viewing: true, at: 7 }).state).toBe('idle');
+	});
+
+	test('a session marked unread while another client views it stays unread once that client leaves', () => {
+		const viewed = run(started, prompted, { kind: 'view_changed', viewing: true, at: 3 }, hook('stop', { lastAssistantMessage: 'done' }, 4), { kind: 'marked_unread', at: 5 });
+		const left = reduce(viewed, { kind: 'view_changed', viewing: false, at: 6 });
+		expect(left.state).toBe('answered');
+		expect(unread(left)).toBe(true);
+	});
+
+	test('a session with no finished turn yet can be marked unread too', () => {
+		const marked = run(started, { kind: 'marked_unread', at: 2 });
+		expect(marked.state).toBe('answered');
+		expect(unread(marked)).toBe(true);
+	});
+
+	test('marking unread leaves a session that works or waits as it is', () => {
+		expect(run(started, prompted, { kind: 'marked_unread', at: 3 }).state).toBe('working');
+		expect(run(started, { kind: 'pane_exited', at: 2 }, { kind: 'marked_unread', at: 3 }).state).toBe('offline');
 	});
 
 	test('view_changed during a turn keeps working', () => {

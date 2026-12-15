@@ -49,6 +49,7 @@ const results = {
 	openShell: z.object({ target: z.string() }),
 	listProjectDirs: z.object({ dirs: z.array(ProjectDir) }),
 	removeSession: done,
+	markUnread: done,
 	hubStatus: HubStatus,
 	memoryReport: MemoryReport,
 	relaunchSession: z.object({ session: SessionSummary }),
@@ -313,6 +314,12 @@ export class HubClient {
 
 	async remove(sessionId: SessionId): Promise<void> {
 		await this.request('removeSession', { sessionId });
+	}
+
+	// The hub ends this app's view of the session, so the app leaves it too, and it stays unread until you open it again.
+	async markUnread(sessionId: SessionId): Promise<void> {
+		await this.request('markUnread', { sessionId });
+		if (this.selected === sessionId) await this.select(null);
 	}
 
 	startSession(params: Params<'startSession'>): Promise<Result<'startSession'>> {

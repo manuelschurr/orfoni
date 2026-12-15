@@ -589,6 +589,14 @@ export class Hub {
 			case 'removeSession':
 				await this.remove(this.session(request.sessionId));
 				return {};
+			case 'markUnread': {
+				const session = this.session(request.sessionId);
+				if (session.model.state !== 'idle' && session.model.state !== 'answered') throw new HubError('not_ready', `session ${session.id} is ${session.model.state}`);
+				// The app that marks a session unread leaves it, and leaving first keeps its view from reading it again.
+				if (this.views.get(client) === session.id) this.view(client, null);
+				this.apply(session, { kind: 'marked_unread', at: Date.now() });
+				return {};
+			}
 			case 'hubStatus':
 				return { memory: await systemMemory(this.options.systemRoot), summaries: await this.summarizer.status(), plan: this.planUsage.plan, automation: this.automation() };
 			case 'memoryReport':

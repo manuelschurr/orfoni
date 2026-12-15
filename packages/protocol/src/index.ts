@@ -382,6 +382,8 @@ export const ClientRequest = z.discriminatedUnion('method', [
 	z.object({ id, method: z.literal('hubStatus') }),
 	z.object({ id, method: z.literal('memoryReport') }),
 	z.object({ id, method: z.literal('removeSession'), sessionId: SessionId }),
+	// Shows a session that is done as unread until you open it again, and ends the asking app's view of it. A hub before this answers bad_message.
+	z.object({ id, method: z.literal('markUnread'), sessionId: SessionId }),
 	z.object({ id, method: z.literal('relaunchSession'), sessionId: SessionId, model: z.string().min(1).optional(), effort: Effort.optional(), permissionMode: PermissionMode.optional() }),
 	z.object({ id, method: z.literal('forkSession'), sessionId: SessionId, prompt: z.string().min(1), title: z.string().min(1).optional() }),
 	// Claude Code takes the name as typed text, where a line break would end it early.

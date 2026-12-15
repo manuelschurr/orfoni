@@ -69,6 +69,7 @@ export type SessionInput =
 	| { kind: 'request_cancelled'; requestId: RequestId; at: number }
 	| { kind: 'request_kept_to_terminal'; requestId: RequestId; at: number }
 	| { kind: 'view_changed'; viewing: boolean; at: number }
+	| { kind: 'marked_unread'; at: number }
 	| { kind: 'interrupted'; at: number }
 	| { kind: 'pane_exited'; at: number }
 	| { kind: 'stopped'; at: number }
@@ -343,8 +344,12 @@ function step(model: SessionModel, input: SessionInput): SessionModel {
 			return closeRequest(model, input.requestId, 'withdrawn', 'idle', at);
 		case 'request_kept_to_terminal':
 			return { ...model, chat: model.chat.map((item) => (item.kind === 'approval' && item.requestId === input.requestId && item.status === 'pending' ? { ...item, terminalOnly: true } : item)) };
+		// A session only stays answered while a client views it when you marked it unread there, and leaving it then keeps it unread.
 		case 'view_changed':
-			return enter({ ...model, viewing: input.viewing, lastViewedAt: at }, input.viewing && model.state === 'answered' ? 'idle' : model.state, at);
+			return enter({ ...model, viewing: input.viewing, lastViewedAt: input.viewing || model.state !== 'answered' ? at : model.lastViewedAt }, input.viewing && model.state === 'answered' ? 'idle' : model.state, at);
+		// You mark a session unread to come back to it later. One that works, waits on you or failed shows in the list anyway, and an offline one has no state for it.
+		case 'marked_unread':
+			return model.state === 'idle' ? enter({ ...model, lastTurnEndedAt: model.lastTurnEndedAt ?? at, lastViewedAt: null }, 'answered', at) : model;
 		case 'interrupted':
 			return model.state === 'offline' ? model : enter({ ...model, refusal: null }, 'idle', at);
 		case 'pane_exited':

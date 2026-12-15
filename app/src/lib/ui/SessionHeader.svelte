@@ -237,6 +237,9 @@
 			disabled={busy || session.state === 'offline'}
 			onclick={() => act(() => client.stop(session.id))}>Stop</button
 		>
+		{#if session.state === 'idle' || session.state === 'answered'}
+			<button class="btn" title="Shows the session as unread in the list until you open it again, so you remember to come back to it." disabled={busy} onclick={() => act(() => client.markUnread(session.id))}>Mark unread</button>
+		{/if}
 		<button class="btn btn-danger" disabled={busy} onclick={() => confirm?.showModal()}>Remove</button>
 	</div>
 	{#if session.tasks || memory || session.context !== null || session.model || session.permissionMode || takesChanges}

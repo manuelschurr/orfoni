@@ -293,6 +293,23 @@ test('Stop says that it ends Claude in this session, on claude.ai too, and how t
 	expect(screen.getByRole('button', { name: 'Stop' }).title).toBe('Ends Claude in this session, which also ends it on claude.ai. Send a message to start it again.');
 });
 
+test('Mark unread shows for a session that is done, asks the hub, and leaves the session', async () => {
+	const { client, transport, session } = await header({ state: 'idle' });
+	client.selected = session.id;
+	await fireEvent.click(screen.getByRole('button', { name: 'Mark unread' }));
+	expect(transport.requests('markUnread')).toEqual([expect.objectContaining({ sessionId: 's1' })]);
+	transport.respond('markUnread', {});
+	await waitFor(() => expect(client.selected).toBeNull());
+});
+
+test('a session that works or is offline offers no Mark unread', async () => {
+	const { report } = await header({ state: 'working' });
+	expect(screen.queryByRole('button', { name: 'Mark unread' })).toBeNull();
+	report({ state: 'offline' });
+	await waitFor(() => expect(screen.queryByRole('button', { name: 'Interrupt' })).toBeNull());
+	expect(screen.queryByRole('button', { name: 'Mark unread' })).toBeNull();
+});
+
 async function forkWith(text: string) {
 	await fireEvent.click(screen.getByRole('button', { name: 'Fork' }));
 	const dialog = screen.getByRole('dialog', { name: 'Fork "Fix the login page"' });
