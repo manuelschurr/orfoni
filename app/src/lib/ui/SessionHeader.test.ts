@@ -310,11 +310,27 @@ test('a session that works or is offline offers no Mark unread', async () => {
 	expect(screen.queryByRole('button', { name: 'Mark unread' })).toBeNull();
 });
 
-async function forkWith(text: string) {
+async function openFork() {
 	await fireEvent.click(screen.getByRole('button', { name: 'Fork' }));
-	const dialog = screen.getByRole('dialog', { name: 'Fork "Fix the login page"' });
+	return screen.getByRole('dialog', { name: 'Fork "Fix the login page"' });
+}
+
+async function forkWith(text: string, ...more: string[]) {
+	const dialog = await openFork();
 	await fireEvent.input(within(dialog).getByRole('textbox', { name: 'First message of the fork' }), { target: { value: text } });
+	for (const [at, message] of more.entries()) {
+		await fireEvent.click(within(dialog).getByRole('button', { name: 'Add another fork' }));
+		await fireEvent.input(within(dialog).getByRole('textbox', { name: `First message of fork ${at + 2}` }), { target: { value: message } });
+	}
 	return dialog;
+}
+
+function messages(dialog: HTMLElement): string[] {
+	return within(dialog).getAllByRole<HTMLTextAreaElement>('textbox').map((field) => field.value);
+}
+
+function forkOf(id: string, prompt: string) {
+	return { session: summary(id, 'working', { title: `${prompt} ⑂` }), needsTrust: false };
 }
 
 test('Fork asks for the first message of the fork, starts the fork on it, titled after it with the fork mark, and hands it on to be opened', async () => {
@@ -322,10 +338,140 @@ test('Fork asks for the first message of the fork, starts the fork on it, titled
 	const dialog = await forkWith('Try a passkey login instead');
 	await fireEvent.click(within(dialog).getByRole('button', { name: 'Fork' }));
 	expect(transport.requests('forkSession')).toMatchObject([{ sessionId: session.id, prompt: 'Try a passkey login instead', title: 'Try a passkey login instead ⑂' }]);
-	const started = { session: summary('s2', 'working', { title: 'Try a passkey login instead ⑂' }), needsTrust: false };
+	const started = forkOf('s2', 'Try a passkey login instead');
 	transport.respond('forkSession', started);
-	await vi.waitFor(() => expect(forked).toHaveBeenCalledWith(started));
+	await vi.waitFor(() => expect(forked.mock.calls).toEqual([[[started]]]));
 	expect(screen.queryByRole('dialog')).toBeNull();
+});
+
+test('Fork starts one fork for each message, one after another and each titled after its own, and hands them on together', async () => {
+	const { transport, session, forked } = await header({ state: 'answered' });
+	const dialog = await forkWith('Build the parser', 'Build the store', 'Build the view');
+	await fireEvent.click(within(dialog).getByRole('button', { name: 'Start 3 forks' }));
+	const started = [forkOf('s2', 'Build the parser'), forkOf('s3', 'Build the store'), forkOf('s4', 'Build the view')];
+	for (const [at, fork] of started.entries()) {
+		await vi.waitFor(() => expect(transport.requests('forkSession')).toHaveLength(at + 1));
+		expect(forked).not.toHaveBeenCalled();
+		expect((within(dialog).getByRole('button', { name: 'Forking' }) as HTMLButtonElement).disabled).toBe(true);
+		expect((within(dialog).getByRole('button', { name: 'Add another fork' }) as HTMLButtonElement).disabled).toBe(true);
+		for (const field of within(dialog).getAllByRole<HTMLTextAreaElement>('textbox')) expect(field.disabled).toBe(true);
+		transport.respond('forkSession', fork);
+	}
+	await vi.waitFor(() => expect(forked.mock.calls).toEqual([[started]]));
+	expect(transport.requests('forkSession')).toMatchObject([
+		{ sessionId: session.id, prompt: 'Build the parser', title: 'Build the parser ⑂' },
+		{ sessionId: session.id, prompt: 'Build the store', title: 'Build the store ⑂' },
+		{ sessionId: session.id, prompt: 'Build the view', title: 'Build the view ⑂' },
+	]);
+	expect(screen.queryByRole('dialog')).toBeNull();
+	expect(messages(await openFork())).toEqual(['']);
+});
+
+test('Add another fork adds an empty message and puts the cursor in it, and the fork button counts the messages that are filled and skips the rest', async () => {
+	const { transport, forked } = await header({ state: 'idle' });
+	const dialog = await openFork();
+	const button = (name: string) => within(dialog).getByRole('button', { name }) as HTMLButtonElement;
+	const type = (name: string, value: string) => fireEvent.input(within(dialog).getByRole('textbox', { name }), { target: { value } });
+	expect(button('Fork').disabled).toBe(true);
+	await fireEvent.click(button('Add another fork'));
+	await waitFor(() => expect(document.activeElement).toBe(within(dialog).getByRole('textbox', { name: 'First message of fork 2' })));
+	expect(button('Fork').disabled).toBe(true);
+	await type('First message of fork 2', 'Build the store');
+	expect(button('Fork').disabled).toBe(false);
+	await fireEvent.click(button('Add another fork'));
+	await type('First message of fork 3', '   ');
+	expect(button('Fork').disabled).toBe(false);
+	await fireEvent.click(button('Add another fork'));
+	await type('First message of fork 4', 'Build the view');
+	await fireEvent.click(button('Start 2 forks'));
+	transport.respond('forkSession', forkOf('s2', 'Build the store'));
+	await vi.waitFor(() => expect(transport.requests('forkSession')).toHaveLength(2));
+	transport.respond('forkSession', forkOf('s3', 'Build the view'));
+	await vi.waitFor(() => expect(forked).toHaveBeenCalledOnce());
+	expect(transport.requests('forkSession').map(({ prompt }) => prompt)).toEqual(['Build the store', 'Build the view']);
+});
+
+test('when a fork fails after others started, the dialog says how many did and keeps only the messages that did not, and another try sends only those', async () => {
+	const { transport, forked } = await header({ state: 'idle' });
+	const dialog = await forkWith('Build the parser', 'Build the store', 'Build the view');
+	await fireEvent.click(within(dialog).getByRole('button', { name: 'Start 3 forks' }));
+	const [parser, store, view] = [forkOf('s2', 'Build the parser'), forkOf('s3', 'Build the store'), forkOf('s4', 'Build the view')];
+	transport.respond('forkSession', parser);
+	await vi.waitFor(() => expect(transport.requests('forkSession')).toHaveLength(2));
+	transport.fail('forkSession', 'internal', 'tmux did not start');
+	expect((await within(dialog).findByRole('alert')).textContent).toBe('1 fork started. Forking the next one failed: tmux did not start');
+	expect(messages(dialog)).toEqual(['Build the store', 'Build the view']);
+	expect(forked).not.toHaveBeenCalled();
+
+	await fireEvent.click(within(dialog).getByRole('button', { name: 'Start 2 forks' }));
+	expect(within(dialog).queryByRole('alert')).toBeNull();
+	transport.respond('forkSession', store);
+	await vi.waitFor(() => expect(transport.requests('forkSession')).toHaveLength(4));
+	transport.fail('forkSession', 'internal', 'tmux did not start');
+	expect((await within(dialog).findByRole('alert')).textContent).toBe('2 forks started. Forking the next one failed: tmux did not start');
+	expect(messages(dialog)).toEqual(['Build the view']);
+
+	await fireEvent.click(within(dialog).getByRole('button', { name: 'Fork' }));
+	transport.respond('forkSession', view);
+	await vi.waitFor(() => expect(forked.mock.calls).toEqual([[[parser, store, view]]]));
+	expect(transport.requests('forkSession').map(({ prompt }) => prompt)).toEqual(['Build the parser', 'Build the store', 'Build the store', 'Build the view', 'Build the view']);
+	expect(screen.queryByRole('dialog')).toBeNull();
+});
+
+test('Cancel after a fork failed hands on the ones that started, once', async () => {
+	const { transport, forked } = await header({ state: 'idle' });
+	const dialog = await forkWith('Build the parser', 'Build the store');
+	await fireEvent.click(within(dialog).getByRole('button', { name: 'Start 2 forks' }));
+	const parser = forkOf('s2', 'Build the parser');
+	transport.respond('forkSession', parser);
+	await vi.waitFor(() => expect(transport.requests('forkSession')).toHaveLength(2));
+	transport.fail('forkSession', 'internal', 'tmux did not start');
+	await within(dialog).findByRole('alert');
+	await fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+	expect(forked.mock.calls).toEqual([[[parser]]]);
+	expect(messages(await openFork())).toEqual(['Build the store']);
+	await fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+	expect(forked).toHaveBeenCalledOnce();
+});
+
+test('closing the dialog while forks are starting lets the rest start and hands all of them on at the end', async () => {
+	const { transport, forked } = await header({ state: 'idle' });
+	const dialog = await forkWith('Build the parser', 'Build the store');
+	await fireEvent.click(within(dialog).getByRole('button', { name: 'Start 2 forks' }));
+	const [parser, store] = [forkOf('s2', 'Build the parser'), forkOf('s3', 'Build the store')];
+	transport.respond('forkSession', parser);
+	await vi.waitFor(() => expect(transport.requests('forkSession')).toHaveLength(2));
+	await fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+	expect(forked).not.toHaveBeenCalled();
+	transport.respond('forkSession', store);
+	await vi.waitFor(() => expect(forked.mock.calls).toEqual([[[parser, store]]]));
+});
+
+test('a fork that fails after the dialog was closed brings the dialog back with the reason and the messages that did not start', async () => {
+	const { transport, forked } = await header({ state: 'idle' });
+	const dialog = await forkWith('Build the parser', 'Build the store');
+	await fireEvent.click(within(dialog).getByRole('button', { name: 'Start 2 forks' }));
+	await fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+	const parser = forkOf('s2', 'Build the parser');
+	transport.respond('forkSession', parser);
+	await vi.waitFor(() => expect(transport.requests('forkSession')).toHaveLength(2));
+	expect(screen.queryByRole('dialog')).toBeNull();
+	transport.fail('forkSession', 'internal', 'tmux did not start');
+	expect((await screen.findByRole('alert')).textContent).toBe('1 fork started. Forking the next one failed: tmux did not start');
+	expect(messages(dialog)).toEqual(['Build the store']);
+	expect(forked).not.toHaveBeenCalled();
+	await fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+	expect(forked.mock.calls).toEqual([[[parser]]]);
+});
+
+test('Cancel keeps the messages that are filled for the next time, and leaves no blank ones behind', async () => {
+	await header({ state: 'idle' });
+	await fireEvent.click(within(await forkWith('Build the parser', '', 'Build the view', ' ')).getByRole('button', { name: 'Cancel' }));
+	const dialog = await openFork();
+	expect(messages(dialog)).toEqual(['Build the parser', 'Build the view']);
+	for (const field of within(dialog).getAllByRole('textbox')) await fireEvent.input(field, { target: { value: '' } });
+	await fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+	expect(messages(await openFork())).toEqual(['']);
 });
 
 test('Enter in the message forks, as it sends in the message box, and Cancel forks nothing', async () => {
@@ -351,20 +497,21 @@ test('on a touch screen, Enter in the message adds a line, as it does in the mes
 test('Fork says what it does, and a session that is working or waits on you forks once Claude has finished', async () => {
 	const { report } = await header({ state: 'idle' });
 	const fork = () => screen.getByRole('button', { name: 'Fork' }) as HTMLButtonElement;
-	expect([fork().disabled, fork().title]).toEqual([false, 'Starts a second session that goes on from this point with a message of its own, so the conversation can take two directions at once.']);
+	expect([fork().disabled, fork().title]).toEqual([false, 'Starts one or more sessions that go on from this point, each with a first message of its own, so the conversation can take several directions at once.']);
 	report({ state: 'working' });
-	expect([fork().disabled, fork().title]).toEqual([true, 'A session forks once Claude has finished the turn.']);
+	expect([fork().disabled, fork().title]).toEqual([true, 'You can fork as soon as Claude has finished the turn, as often as you like.']);
 	report({ state: 'needs_approval' });
 	expect(fork().disabled).toBe(true);
 });
 
-test('a fork the hub refuses says why in the dialog and keeps the message', async () => {
+test('a fork the hub refuses says why in the dialog and keeps the message, with the cursor in it for another try', async () => {
 	const { transport, forked } = await header({ state: 'idle' });
 	const dialog = await forkWith('Try a passkey login instead');
 	await fireEvent.click(within(dialog).getByRole('button', { name: 'Fork' }));
 	transport.fail('forkSession', 'not_ready', 'session s1 has nothing to fork yet');
 	expect((await within(dialog).findByRole('alert')).textContent).toBe('Forking failed: session s1 has nothing to fork yet');
-	expect((within(dialog).getByRole('textbox') as HTMLTextAreaElement).value).toBe('Try a passkey login instead');
+	expect(messages(dialog)).toEqual(['Try a passkey login instead']);
+	await waitFor(() => expect(document.activeElement).toBe(within(dialog).getByRole('textbox')));
 	expect(forked).not.toHaveBeenCalled();
 });
 

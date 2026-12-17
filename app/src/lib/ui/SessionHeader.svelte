@@ -20,7 +20,7 @@
 		client: HubClient;
 		session: SessionSummary;
 		narrow?: boolean;
-		// On a touch screen Enter in the fork's message adds a line and the Fork button forks, as in the message box.
+		// On a touch screen Enter in a fork's message adds a line and the Fork button forks, as in the message box.
 		touch?: boolean;
 		onback?: () => void;
 		ontasks?: () => void;
@@ -28,13 +28,16 @@
 		onfiles?: () => void;
 		filesShown?: boolean;
 		onshell: (target: string) => void;
-		onforked: (forked: Result<'forkSession'>) => void;
+		onforked: (forked: Result<'forkSession'>[]) => void;
 	} = $props();
 	let error = $state<string | null>(null);
 	let busy = $state(false);
 	let confirm: HTMLDialogElement | undefined = $state();
 	let forkDialog: HTMLDialogElement | undefined = $state();
-	let forkPrompt = $state('');
+	let forkPrompts = $state(['']);
+	const forkMessages = $derived(forkPrompts.map((prompt) => prompt.trim()).filter((prompt) => prompt !== ''));
+	// The forks that started and that onforked has not been given yet.
+	let forksStarted: Result<'forkSession'>[] = [];
 	let forking = $state(false);
 	let forkError = $state<string | null>(null);
 	// The name being typed while the title is a field, and null otherwise.
@@ -127,23 +130,55 @@
 		await act(() => client.remove(session.id));
 	}
 
-	// Claude Code writes a fork's transcript only with its first message, so the fork starts on one and has its own conversation from then on.
+	function openFork(): void {
+		forkPrompts = forkMessages.length > 0 ? forkMessages : [''];
+		forkDialog?.showModal();
+	}
+
+	function addFork(): void {
+		forkPrompts.push('');
+		void focusFork(forkPrompts.length - 1);
+	}
+
+	async function focusFork(at: number): Promise<void> {
+		await tick();
+		forkDialog?.querySelectorAll('textarea')[at]?.focus();
+	}
+
+	// Claude Code writes a fork's transcript only with its first message, so each fork starts on one and has its own conversation from then on.
 	async function fork(event?: SubmitEvent): Promise<void> {
 		event?.preventDefault();
-		const prompt = forkPrompt.trim();
-		if (prompt === '' || forking) return;
+		if (forkMessages.length === 0 || forking) return;
+		// Another session can open while the forks start, and the props then name that one.
+		const original = session.id;
+		const messages = forkMessages;
 		forking = true;
 		forkError = null;
 		try {
-			const forked = await client.fork(session.id, prompt, `${titleFrom(prompt)} ⑂`);
-			forkPrompt = '';
+			for (const [at, message] of messages.entries()) {
+				forksStarted.push(await client.fork(original, message, `${titleFrom(message)} ⑂`));
+				forkPrompts = messages.slice(at + 1);
+			}
 			forkDialog?.close();
-			onforked(forked);
 		} catch (e) {
-			forkError = `Forking failed: ${(e as Error).message}`;
+			const started = forksStarted.length;
+			forkError = `${started > 0 ? `${started} ${started === 1 ? 'fork' : 'forks'} started. Forking the next one` : 'Forking'} failed: ${(e as Error).message}`;
+			// Closed while the forks were starting, the dialog would leave the failure unsaid.
+			if (!forkDialog?.open) forkDialog?.showModal();
+			// A field loses the focus while it is disabled, and Enter tries again from the message that failed.
+			if (!touch) void focusFork(0);
 		} finally {
 			forking = false;
+			handOverForks();
 		}
+	}
+
+	// The app opens a fork it is given in place of this session, which loses the messages still in the dialog, so the forks wait until it is closed.
+	function handOverForks(): void {
+		if (forking || forkDialog?.open || forksStarted.length === 0) return;
+		const forked = forksStarted;
+		forksStarted = [];
+		onforked(forked);
 	}
 </script>
 
@@ -224,9 +259,9 @@
 		>
 		<button
 			class="btn"
-			title={takesChanges ? 'Starts a second session that goes on from this point with a message of its own, so the conversation can take two directions at once.' : 'A session forks once Claude has finished the turn.'}
+			title={takesChanges ? 'Starts one or more sessions that go on from this point, each with a first message of its own, so the conversation can take several directions at once.' : 'You can fork as soon as Claude has finished the turn, as often as you like.'}
 			disabled={busy || !takesChanges}
-			onclick={() => forkDialog?.showModal()}>Fork</button
+			onclick={openFork}>Fork</button
 		>
 		{#if session.state === 'working'}
 			<button class="btn" disabled={busy} onclick={() => act(() => client.interrupt(session.id))}>Interrupt</button>
@@ -340,28 +375,39 @@
 	</label>
 {/snippet}
 
-<dialog bind:this={forkDialog} class="confirm" aria-labelledby="{id}-fork-title" onclose={() => (forkError = null)}>
+<dialog
+	bind:this={forkDialog}
+	class="confirm"
+	aria-labelledby="{id}-fork-title"
+	onclose={() => {
+		forkError = null;
+		handOverForks();
+	}}
+>
 	<form onsubmit={fork}>
 		<h2 id="{id}-fork-title">Fork "{title}"</h2>
-		<p>The fork goes on from this point of the conversation with the message below, as a session of its own next to this one, which stays as it is.</p>
-		<label class="message">
-			<span>First message of the fork</span>
-			<textarea
-				class="field"
-				rows="3"
-				bind:value={forkPrompt}
-				required
-				onkeydown={(event) => {
-					if (event.key !== 'Enter' || event.shiftKey || event.isComposing || touch) return;
-					event.preventDefault();
-					void fork();
-				}}
-			></textarea>
-		</label>
+		<p>Each fork goes on from this point of the conversation with its own message, as a session next to this one, which stays as it is.</p>
+		{#each forkPrompts, at}
+			<label class="message">
+				<span>{forkPrompts.length === 1 ? 'First message of the fork' : `First message of fork ${at + 1}`}</span>
+				<textarea
+					class="field"
+					rows="3"
+					bind:value={forkPrompts[at]}
+					disabled={forking}
+					onkeydown={(event) => {
+						if (event.key !== 'Enter' || event.shiftKey || event.isComposing || touch) return;
+						event.preventDefault();
+						void fork();
+					}}
+				></textarea>
+			</label>
+		{/each}
+		<button class="btn add-fork" type="button" disabled={forking} onclick={addFork}>Add another fork</button>
 		{#if forkError}<p class="fork-error" role="alert">{forkError}</p>{/if}
 		<div class="buttons">
 			<button class="btn" type="button" onclick={() => forkDialog?.close()}>Cancel</button>
-			<button class="btn btn-primary" type="submit" disabled={forking || forkPrompt.trim() === ''}>{forking ? 'Forking' : 'Fork'}</button>
+			<button class="btn btn-primary" type="submit" disabled={forking || forkMessages.length === 0}>{forking ? 'Forking' : forkMessages.length > 1 ? `Start ${forkMessages.length} forks` : 'Fork'}</button>
 		</div>
 	</form>
 </dialog>
@@ -759,6 +805,10 @@
 	.message textarea {
 		width: 100%;
 		resize: vertical;
+	}
+
+	.add-fork {
+		margin: -0.6rem 0 1.2rem;
 	}
 
 	.confirm .fork-error {

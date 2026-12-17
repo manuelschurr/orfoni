@@ -355,7 +355,7 @@ test('Fork starts a second session on its own first message from the conversatio
 	await main.getByRole('button', { name: 'Fork' }).click();
 	const dialog = page.getByRole('dialog', { name: 'Fork "fork check"' });
 	await dialog.getByRole('textbox', { name: 'First message of the fork' }).fill('What is the code word? Reply with just the word.');
-	await dialog.getByRole('button', { name: 'Fork' }).click();
+	await dialog.getByRole('button', { name: 'Fork', exact: true }).click();
 	await expect(main.getByRole('heading', { level: 1 })).toHaveText('What is the code word? Reply with just the word. ⑂');
 	await expect(you(page).first()).toContainText('Remember the code word papaya');
 	await expect(claude(page).last()).toContainText('papaya', { timeout: REPLY_MS });
@@ -363,6 +363,48 @@ test('Fork starts a second session on its own first message from the conversatio
 	await page.locator(`[data-session="${session.id}"]`).click();
 	await expect(main.getByRole('heading', { level: 1 })).toHaveText('fork check');
 	await expect(you(page)).toHaveCount(1);
+	expect(userDefaults()).toEqual(before);
+});
+
+test('Fork with several messages starts one fork for each from the same conversation, opens the first, and leaves the original as it was', async ({ page }) => {
+	const before = userDefaults();
+	const session = await startReady({ title: 'several forks check', prompt: 'Remember the code word papaya. Reply with exactly: ok' });
+	await hub.waitForSession(session.id, (s) => s.state === 'answered' && s.model !== null, undefined, REPLY_MS);
+	await openSession(page, session);
+	const main = page.getByRole('main');
+	await main.getByRole('button', { name: 'Fork' }).click();
+	const dialog = page.getByRole('dialog', { name: 'Fork "several forks check"' });
+	const asks = ['parser', 'planner', 'screen'].map((name) => `Which code word did I give you for the ${name}?`);
+	await dialog.getByRole('textbox', { name: 'First message of the fork' }).fill(asks[0]!);
+	for (const [i, ask] of asks.entries()) {
+		if (i === 0) continue;
+		await dialog.getByRole('button', { name: 'Add another fork' }).click();
+		await expect(dialog.getByRole('textbox', { name: `First message of fork ${i + 1}` })).toBeFocused();
+		await page.keyboard.type(ask);
+	}
+	await snap(page, 'several-forks-dialog.png');
+	await dialog.getByRole('button', { name: 'Start 3 forks' }).click();
+	await expect(main.getByRole('heading', { level: 1 })).toHaveText(`${asks[0]} ⑂`);
+	await expect(dialog).toBeHidden();
+	const forks = (await hub.sessions()).filter((s) => s.projectDir === session.dir && s.id !== session.id);
+	expect(forks.map((fork) => fork.title).sort()).toEqual(asks.map((ask) => `${ask} ⑂`).sort());
+	expect(new Set(forks.map((fork) => fork.claudeSessionId)).size).toBe(3);
+	for (const ask of asks) {
+		await page.locator(`[data-session="${forks.find((fork) => fork.title === `${ask} ⑂`)!.id}"]`).click();
+		await expect(you(page)).toContainText(['Remember the code word papaya', ask]);
+		await expect(claude(page).last()).toContainText(/papaya/i, { timeout: REPLY_MS });
+	}
+	await snap(page, 'several-forks.png');
+	await page.locator(`[data-session="${session.id}"]`).click();
+	await expect(main.getByRole('heading', { level: 1 })).toHaveText('several forks check');
+	await expect(you(page)).toHaveCount(1);
+	// The same point of the conversation forks again later, too.
+	await main.getByRole('button', { name: 'Fork' }).click();
+	await dialog.getByRole('textbox', { name: 'First message of the fork' }).fill('And which code word is it for the docs?');
+	await dialog.getByRole('button', { name: 'Fork', exact: true }).click();
+	await expect(main.getByRole('heading', { level: 1 })).toHaveText('And which code word is it for the docs? ⑂');
+	await expect(you(page)).toContainText(['Remember the code word papaya', 'And which code word is it for the docs?']);
+	await expect(claude(page).last()).toContainText(/papaya/i, { timeout: REPLY_MS });
 	expect(userDefaults()).toEqual(before);
 });
 

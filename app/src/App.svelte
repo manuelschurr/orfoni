@@ -172,10 +172,13 @@
 		} catch {}
 	}
 
-	function started({ session: created, needsTrust, memoryWarning }: Result<'startSession'>): void {
-		if (needsTrust) untrusted = [...untrusted, created.id];
-		if (memoryWarning) lowMemory = [...lowMemory, { id: created.id, memory: memoryWarning }];
-		void client?.select(created.id).catch(() => {});
+	// Several forks start at once, and the first of them opens.
+	function started(...results: Result<'startSession'>[]): void {
+		for (const { session: created, needsTrust, memoryWarning } of results) {
+			if (needsTrust) untrusted = [...untrusted, created.id];
+			if (memoryWarning) lowMemory = [...lowMemory, { id: created.id, memory: memoryWarning }];
+		}
+		if (results[0]) void client?.select(results[0].session.id).catch(() => {});
 	}
 
 	function openTerminal(target: string, label: string): void {
@@ -228,7 +231,7 @@
 								onfiles={pressFiles}
 								{filesShown}
 								onshell={(target) => shell(session, target)}
-								onforked={started}
+								onforked={(forked) => started(...forked)}
 							/>
 							<ChatView
 								{client}

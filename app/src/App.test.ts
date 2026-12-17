@@ -369,6 +369,61 @@ test('porting a session outside orfoni opens the new orfoni session in its place
 	expect(screen.getByRole('button', { name: /^swarm-73/ }).getAttribute('aria-current')).toBe('true');
 });
 
+test('several forks of one session all go on from it, also when another session opens meanwhile, and the first fork opens, with the trust note on each that needs it', async () => {
+	const sessions = [summary('s1', 'idle', { title: 'Plan the rewrite' }), summary('s2', 'idle', { title: 'Check the logs' })];
+	const forks = [summary('f1', 'idle', { title: 'Build the parser ⑂' }), summary('f2', 'idle', { title: 'Build the store ⑂' })];
+	const asked: { id: number; sessionId: string; prompt: string }[] = [];
+	let hubLine: (message: unknown) => void = () => {};
+	const answerFork = (at: number) => {
+		hubLine({ type: 'sessionUpdated', session: forks[at] });
+		hubLine({ type: 'response', id: asked[at]?.id, ok: true, result: { session: forks[at], needsTrust: true } });
+	};
+	inTauri((cmd, args, push) => {
+		switch (cmd) {
+			case 'settings_get':
+				return settings;
+			case 'connect':
+				hubLine = (message) => push({ kind: 'line', value: JSON.stringify(message) });
+				push({ kind: 'status', value: { kind: 'connected' } });
+				return { kind: 'connected' };
+			case 'hub_send': {
+				const request = JSON.parse(args.line as string) as { id: number; method: string; sessionId: string; prompt: string };
+				if (request.method === 'forkSession') asked.push(request);
+				const results: Record<string, unknown> = {
+					listSessions: sessions,
+					openSession: { session: [...sessions, ...forks].find(({ id }) => id === request.sessionId), chat: [] },
+				};
+				if (request.method in results) hubLine({ type: 'response', id: request.id, ok: true, result: results[request.method] });
+				return null;
+			}
+			default:
+				return null;
+		}
+	});
+	render(App);
+	await fireEvent.click(await screen.findByRole('button', { name: /^Plan the rewrite/ }));
+	await fireEvent.click(await screen.findByRole('button', { name: 'Fork' }));
+	const dialog = screen.getByRole('dialog', { name: 'Fork "Plan the rewrite"' });
+	await fireEvent.input(within(dialog).getByRole('textbox'), { target: { value: 'Build the parser' } });
+	await fireEvent.click(within(dialog).getByRole('button', { name: 'Add another fork' }));
+	await fireEvent.input(within(dialog).getByRole('textbox', { name: 'First message of fork 2' }), { target: { value: 'Build the store' } });
+	await fireEvent.click(within(dialog).getByRole('button', { name: 'Start 2 forks' }));
+	await waitFor(() => expect(asked).toHaveLength(1));
+	await fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+	await fireEvent.click(screen.getByRole('button', { name: /^Check the logs/ }));
+	expect(await screen.findByRole('heading', { level: 1, name: 'Check the logs' })).toBeTruthy();
+
+	answerFork(0);
+	await waitFor(() => expect(asked).toHaveLength(2));
+	answerFork(1);
+	expect(await screen.findByRole('heading', { level: 1, name: 'Build the parser ⑂' })).toBeTruthy();
+	expect(asked).toMatchObject([{ sessionId: 's1', prompt: 'Build the parser' }, { sessionId: 's1', prompt: 'Build the store' }]);
+	expect(screen.getByText(/whether you trust this folder/)).toBeTruthy();
+	await fireEvent.click(screen.getByRole('button', { name: /^Build the store/ }));
+	expect(await screen.findByRole('heading', { level: 1, name: 'Build the store ⑂' })).toBeTruthy();
+	expect(screen.getByText(/whether you trust this folder/)).toBeTruthy();
+});
+
 test("on a narrow screen, a conversation continued from a folder's earlier conversations opens in place of the session list", async () => {
 	stubMedia((query) => query === NARROW);
 	const alpha = summary('a1', 'idle', { title: 'Fix the login page' });
