@@ -35,6 +35,19 @@ describe('reduce', () => {
 		expect(taskProgress(model)).toBeNull();
 	});
 
+	// The hub saves its state whenever this is another object, and the context moves with every reply.
+	test('what a session ran on stays the same object while only the context moves, and changes with the model or the effort', () => {
+		const reports = (id: string, effort: string, context: number): SessionInput => ({ kind: 'status_line', statusLine: { model: { id, name: id }, effort, context, plan: null }, at: 3 });
+		const reported = run(started, reports('claude-opus-5-5', 'high', 10));
+		expect(reported.ranOn).toEqual({ model: 'claude-opus-5-5', effort: 'high' });
+		const moved = reduce(reported, reports('claude-opus-5-5', 'high', 20));
+		expect(moved.statusLine?.context).toBe(20);
+		expect(moved.ranOn).toBe(reported.ranOn);
+		expect(reduce(moved, { kind: 'pane_exited', at: 4 }).ranOn).toBe(reported.ranOn);
+		expect(reduce(moved, reports('claude-opus-5-5', 'max', 20)).ranOn).toEqual({ model: 'claude-opus-5-5', effort: 'max' });
+		expect(reduce(moved, reports('claude-opus-4-8', 'high', 20)).ranOn).toEqual({ model: 'claude-opus-4-8', effort: 'high' });
+	});
+
 	// Claude Code tells Claude about a finished background task or a monitor's event in a message of its own, which fires the prompt hook like one you typed.
 	test('a task notification Claude Code sends Claude shows as a notice with its summary and event, not as a message from you', () => {
 		const text = `<task-notification>\n<task-id>bcc2900fg</task-id>\n<summary>Monitor event: "SD probe on n1, n5 and n0"</summary>\n<event>n5 B t 1024 25: write 1164 KB/s</event>\nIf this event is something the user would act on now, send a PushNotification. Routine or benign output doesn't need one.\n</task-notification>`;

@@ -28,10 +28,10 @@ export interface SessionModel {
 	pendingTaskCalls: PendingTaskCall[];
 	memory: PaneMemory | null;
 	statusLine: StatusLine | null;
-	// The status line Claude Code last reported, kept after it has exited, so the session starts again on the model and effort it ran on.
-	ranOn: StatusLine | null;
+	// The model ID and effort Claude Code last reported, kept after it has exited and across a hub restart, so the session starts again on what it ran on.
+	ranOn: { model: string; effort: string | null } | null;
 	activity: Activity | null;
-	// The mode Claude Code last reported in a hook, so a relaunch or a fork keeps it.
+	// The mode Claude Code last reported in a hook, so a relaunch or a fork keeps it, which a hub restart keeps too.
 	permissionMode: PermissionMode | null;
 	turnFrom: 'you' | 'task' | null;
 	push: { message: string; at: number } | null;
@@ -134,7 +134,12 @@ function readStatusLine(model: SessionModel, statusLine: StatusLine): SessionMod
 	const kept = model.statusLine;
 	// The plan usage is the account's, which the hub keeps apart, so it alone changes no session.
 	const same = kept !== null && kept.model.id === statusLine.model.id && kept.model.name === statusLine.model.name && kept.effort === statusLine.effort && kept.context === statusLine.context;
-	return same ? model : { ...model, statusLine, ranOn: statusLine };
+	return same ? model : { ...model, statusLine, ranOn: ranOnAfter(model.ranOn, statusLine) };
+}
+
+// The hub saves its state when this changes, which the context does with every reply and the model and effort seldom do.
+function ranOnAfter(before: SessionModel['ranOn'], { model, effort }: StatusLine): SessionModel['ranOn'] {
+	return before !== null && before.model === model.id && before.effort === effort ? before : { model: model.id, effort };
 }
 
 // The session runs on another model than orfoni moved it to once you pick one, type /model, or Claude Code falls back to one by itself.

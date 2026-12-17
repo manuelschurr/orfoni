@@ -1632,7 +1632,7 @@ describe('model and effort', () => {
 		expect(logs).toHaveLength(4);
 	});
 
-	test('the model and effort are shown, not stored: after a hub restart they are unknown until the status line reports again', async () => {
+	test('after a hub restart the model and effort show again once the status line reports them', async () => {
 		const client = await startHub();
 		const { id } = await ready(client);
 		hub.status(id, statusLine());
@@ -1857,6 +1857,19 @@ describe('relaunchSession', () => {
 		void client.request('send', { sessionId: id, text: 'go on' });
 		await untilRealTime(() => fake.of('newSession').length === 2);
 		expect(fake.of('newSession').at(-1)?.[3]).toEqual(['claude', `--resume=${claude}`, '--settings', settings, '--model', 'claude-haiku-5-5', '--effort', 'low', '--permission-mode', 'plan', '--', 'go on']);
+	});
+
+	test('after a hub restart too, a message to an offline session starts it again on the model, effort and mode it ran on', async () => {
+		const client = await startHub();
+		const { id, claude, settings } = await idle(client);
+		await untilRealTime(() => existsSync(join(dir, 'state.json')) && readFileSync(join(dir, 'state.json'), 'utf8').includes('claude-haiku-5-5'));
+		hub.close();
+
+		const after = await startHub();
+		expect(await after.ok('listSessions', {})).toEqual([expect.objectContaining({ id, state: 'offline', model: null, effort: null, permissionMode: 'plan' })]);
+		void after.request('send', { sessionId: id, text: 'go on' });
+		await untilRealTime(() => fake.of('newSession').length === 1);
+		expect(fake.of('newSession')[0]?.[3]).toEqual(['claude', `--resume=${claude}`, '--settings', settings, '--model', 'claude-haiku-5-5', '--effort', 'low', '--permission-mode', 'plan', '--', 'go on']);
 	});
 });
 

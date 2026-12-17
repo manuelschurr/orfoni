@@ -231,10 +231,10 @@ function claudeOptions({ model, effort, permissionMode }: ClaudeSettings): strin
 
 // The model and effort Claude Code last reported and the permission mode its hooks last carried, so a restart or a fork goes on the way the session ran.
 function reportedSettings(session: Session, { model, effort, permissionMode }: ClaudeSettings = {}): ClaudeSettings {
-	const reported = session.model.statusLine ?? session.model.ranOn;
-	const reportedEffort = Effort.safeParse(reported?.effort);
+	const { ranOn } = session.model;
+	const reportedEffort = Effort.safeParse(ranOn?.effort);
 	return {
-		model: model ?? reported?.model.id,
+		model: model ?? ranOn?.model,
 		effort: effort ?? (reportedEffort.success ? reportedEffort.data : undefined),
 		permissionMode: permissionMode ?? session.model.permissionMode ?? undefined,
 	};
@@ -246,7 +246,7 @@ function summary(session: Session): SessionSummary {
 }
 
 const SHOWN = ['state', 'firstPrompt', 'lastActiveAt', 'claudeSessionId', 'summary', 'taskList', 'memory', 'statusLine', 'activity', 'permissionMode', 'turnFrom', 'push', 'limit', 'apiError', 'modelSwitch'] as const satisfies (keyof SessionModel)[];
-const STORED = ['claudeSessionId', 'firstPrompt', 'summary', 'taskList', 'lastTurnEndedAt', 'lastViewedAt', 'lastActiveAt', 'limit', 'apiError', 'modelSwitch'] as const satisfies (keyof SessionModel)[];
+const STORED = ['claudeSessionId', 'firstPrompt', 'summary', 'taskList', 'lastTurnEndedAt', 'lastViewedAt', 'lastActiveAt', 'limit', 'apiError', 'modelSwitch', 'ranOn', 'permissionMode'] as const satisfies (keyof SessionModel)[];
 
 function changed(fields: readonly (keyof SessionModel)[], before: SessionModel, after: SessionModel): boolean {
 	return fields.some((field) => before[field] !== after[field]);
@@ -446,9 +446,9 @@ export class Hub {
 		const taskFiles = await Promise.all(state.sessions.map((stored) => readTaskFiles(options.claudeTasksDir, stored.claudeSessionId)));
 		const firstPrompts = await Promise.all(state.sessions.map((stored) => firstPromptAfterRestart(options, stored)));
 		const now = Date.now();
-		state.sessions.forEach(({ id, projectDir, title, claudeSessionId, createdAt, summary, taskList, lastViewedAt, modelSwitch }, index) => {
+		state.sessions.forEach(({ id, projectDir, title, claudeSessionId, createdAt, summary, taskList, lastViewedAt, modelSwitch, ranOn, permissionMode }, index) => {
 			const { state: kind, lastTurnEndedAt, lastActiveAt, halt } = restored[index] ?? { state: 'offline', lastTurnEndedAt: null, lastActiveAt: createdAt, halt: NO_HALT };
-			const model: SessionModel = { ...emptySession(now, claudeSessionId), firstPrompt: firstPrompts[index] ?? null, summary, taskList: taskFiles[index] ?? taskList, lastTurnEndedAt, lastViewedAt, lastActiveAt, modelSwitch, state: kind, ...halt };
+			const model: SessionModel = { ...emptySession(now, claudeSessionId), firstPrompt: firstPrompts[index] ?? null, summary, taskList: taskFiles[index] ?? taskList, lastTurnEndedAt, lastViewedAt, lastActiveAt, modelSwitch, ranOn, permissionMode, state: kind, ...halt };
 			const claude: ClaudeProcess = model.state === 'offline' ? { kind: 'exited' } : { kind: 'running', inputReadyAt: 0 };
 			hub.sessions.set(id, { id, projectDir, title, createdAt, model, claude });
 		});
@@ -1475,6 +1475,8 @@ export class Hub {
 						limit: model.limit,
 						apiError: model.apiError,
 						modelSwitch: model.modelSwitch,
+						ranOn: model.ranOn,
+						permissionMode: model.permissionMode,
 					})),
 					summaries: this.summarizer.budget,
 					plan: { ...this.planSettings, lastWindowStart: this.lastWindowStart },

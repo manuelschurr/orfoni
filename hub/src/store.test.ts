@@ -30,6 +30,8 @@ const state: HubState = {
 			apiError: null,
 			firstPrompt: null,
 			modelSwitch: { refusedBy: ['claude-opus-5-5'], to: 'claude-opus-4-8' },
+			ranOn: { model: 'claude-opus-4-8', effort: 'xhigh' },
+			permissionMode: 'auto',
 		},
 		{
 			id: SessionId.parse('s-2'),
@@ -46,6 +48,8 @@ const state: HubState = {
 			apiError: { at: 2100, continueAt: 2130 },
 			firstPrompt: 'Tidy the notes in b',
 			modelSwitch: null,
+			ranOn: null,
+			permissionMode: null,
 		},
 	],
 	summaries: { day: '2026-10-27', requests: 12, spentUsd: 0.0042 },
@@ -119,7 +123,7 @@ describe('store', () => {
 		const loaded = await loadState(path, (line) => logged.push(line));
 		expect(loaded).toEqual({
 			version: 3,
-			sessions: milestone1.sessions.map((session) => ({ ...session, summary: null, taskList: [], lastTurnEndedAt: null, lastViewedAt: null, lastActiveAt: null, limit: null, apiError: null, firstPrompt: null, modelSwitch: null })),
+			sessions: milestone1.sessions.map((session) => ({ ...session, summary: null, taskList: [], lastTurnEndedAt: null, lastViewedAt: null, lastActiveAt: null, limit: null, apiError: null, firstPrompt: null, modelSwitch: null, ranOn: null, permissionMode: null })),
 			summaries: null,
 			plan,
 		});
@@ -149,8 +153,10 @@ describe('store', () => {
 					apiError: null,
 					firstPrompt: null,
 					modelSwitch: null,
+					ranOn: null,
+					permissionMode: null,
 				},
-				{ ...second, taskList: [], lastActiveAt: null, limit: null, apiError: null, firstPrompt: null, modelSwitch: null },
+				{ ...second, taskList: [], lastActiveAt: null, limit: null, apiError: null, firstPrompt: null, modelSwitch: null, ranOn: null, permissionMode: null },
 			],
 			summaries: beforeTaskLists.summaries,
 			plan,
@@ -200,6 +206,14 @@ describe('store', () => {
 		writeFileSync(path, JSON.stringify({ ...state, sessions: state.sessions.map(({ modelSwitch: _, ...session }) => session) }));
 		const logged: string[] = [];
 		expect(await loadState(path, (line) => logged.push(line))).toEqual({ ...state, sessions: state.sessions.map((session) => ({ ...session, modelSwitch: null })) });
+		expect(logged).toEqual([]);
+	});
+
+	test('a version 3 file from before the model, effort and permission mode were kept loads with none, without a migration', async () => {
+		const path = join(scratch(), 'state.json');
+		writeFileSync(path, JSON.stringify({ ...state, sessions: state.sessions.map(({ ranOn: _, permissionMode: __, ...session }) => session) }));
+		const logged: string[] = [];
+		expect(await loadState(path, (line) => logged.push(line))).toEqual({ ...state, sessions: state.sessions.map((session) => ({ ...session, ranOn: null, permissionMode: null })) });
 		expect(logged).toEqual([]);
 	});
 
