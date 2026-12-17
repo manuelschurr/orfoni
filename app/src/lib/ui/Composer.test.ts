@@ -1,5 +1,5 @@
 import type { SlashCommand } from '@orfoni/protocol';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { tick } from 'svelte';
 import { beforeEach, expect, test } from 'vitest';
 import { toField } from '../send-time';
@@ -482,7 +482,6 @@ const inAnHour = () => Date.now() - (Date.now() % 60_000) + 3600_000;
 test('Send later schedules the text and the attachments and empties the box, and the next time starts from the time of day used', async () => {
 	const { client, transport } = await connectedClient([summary('a1')]);
 	render(Composer, { client, sessionId: summary('a1').id });
-	expect(later().disabled).toBe(true);
 	await fireEvent.input(box(), { target: { value: 'Start on part two' } });
 	await fireEvent.paste(box(), { clipboardData: { files: [image('plan.png'), pdf('report.pdf')], types: ['Files'] } });
 	await screen.findByText('report.pdf');
@@ -504,6 +503,27 @@ test('Send later schedules the text and the attachments and empties the box, and
 	await fireEvent.input(box(), { target: { value: 'and part three' } });
 	await fireEvent.click(later());
 	expect(timeField().value.slice(-5)).toBe(toField(sendAt).slice(-5));
+});
+
+test('with an empty box, Send later asks for the message too and starts from Continue, so a stopped session goes on later', async () => {
+	const { client, transport } = await connectedClient([summary('a1', 'offline')]);
+	render(Composer, { client, sessionId: summary('a1').id });
+	await fireEvent.click(later());
+	const dialog = within(screen.getByRole('dialog', { name: 'Send later' }));
+	const message = dialog.getByRole('textbox', { name: 'Message' }) as HTMLTextAreaElement;
+	expect(message.value).toBe('Continue');
+	expect(dialog.getByText(/starts the stopped session again/)).toBeTruthy();
+	const sendAt = inAnHour();
+	await fireEvent.input(timeField(), { target: { value: toField(sendAt) } });
+	await fireEvent.input(message, { target: { value: ' ' } });
+	await fireEvent.click(dialog.getByRole('button', { name: 'Schedule' }));
+	expect(dialog.getByRole('alert').textContent).toBe('Write the message to send.');
+	await fireEvent.input(message, { target: { value: 'Continue with area 6' } });
+	await fireEvent.click(dialog.getByRole('button', { name: 'Schedule' }));
+	expect(transport.requests('scheduleMessage')).toMatchObject([{ sessionId: 'a1', text: 'Continue with area 6', images: [], documents: [], sendAt }]);
+	transport.respond('scheduleMessage', {});
+	await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+	expect(box().value).toBe('');
 });
 
 test('a message can be scheduled while the session waits for an answer', async () => {

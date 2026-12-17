@@ -298,7 +298,7 @@ Each switch also tells the apps, because on the phone the model shows only under
 
 ## Scheduled messages
 
-You write a message now and the hub sends it at a time you pick, such as 22:00 (Manuel, 2026-12-17). A continue after a limit only carries on work that was under way, while a scheduled message starts new work.
+You write a message now and the hub sends it at a time you pick, such as 22:00 (Manuel, 2026-12-17). A continue after a limit only carries on work that was under way, while a scheduled message starts new work or a session you stopped. For the second the app offers Continue as the message when the message box is empty.
 
 The message belongs to the session and lies with it in the hub's state file, so no app needs to be open, and a hub restart keeps it. One that came due while the hub was down goes as soon as the hub is back. The session summary carries the messages in the order they go, each with its text, the number of its images, the names of its files, its time, and what went wrong if it could not be sent.
 

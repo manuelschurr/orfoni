@@ -176,12 +176,13 @@
 		}
 	}
 
-	async function schedule(sendAt: number): Promise<void> {
-		await handOver((...message) => client.schedule(sessionId, sendAt, ...message));
+	// An empty box leaves the text to the dialog, so a session goes on later without a word typed.
+	async function schedule(sendAt: number, instead: string): Promise<void> {
+		await (nothing ? client.schedule(sessionId, sendAt, instead) : handOver((...message) => client.schedule(sessionId, sendAt, ...message)));
 		error = null;
 	}
 
-	// The button that opened the dialog is off once the box is empty, so the focus goes on in the box, as it does after a sent message.
+	// The focus goes on in the box, as it does after a sent message.
 	function closeSchedule(): void {
 		scheduling = false;
 		if (!touch) void tick().then(() => box?.focus());
@@ -284,7 +285,7 @@
 			onfocus={() => (focused = true)}
 			onblur={() => (focused = false)}
 		></textarea>
-		<button class="later" type="button" aria-label="Send later" title="Send later" disabled={sending || nothing} onclick={() => (scheduling = true)}>
+		<button class="later" type="button" aria-label="Send later" title="Send later" disabled={sending} onclick={() => (scheduling = true)}>
 			<svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="7" /><path d="M10 6v4.2l2.8 1.6" /></svg>
 		</button>
 		<button class="send btn btn-primary" type="submit" disabled={sending || nothing}>{sending ? 'Sending' : 'Send'}</button>
@@ -292,7 +293,7 @@
 	{#if error}<p class="error" id="composer-error" role="alert">{error}</p>{/if}
 	<p class="hint">{touch ? 'Enter adds a line, Send sends' : 'Enter sends, Shift+Enter adds a line'}, and a message that starts with ! runs in the shell.</p>
 </form>
-{#if scheduling}<ScheduleDialog onsubmit={schedule} onclose={closeSchedule} />{/if}
+{#if scheduling}<ScheduleDialog message={nothing ? { text: 'Continue', files: false } : undefined} stopped={sessionState === 'offline'} onsubmit={schedule} onclose={closeSchedule} />{/if}
 
 <style>
 	.composer {
