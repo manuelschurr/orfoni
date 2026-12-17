@@ -22,6 +22,16 @@ export type Effort = z.infer<typeof Effort>;
 export const TaskItem = z.object({ id: z.string(), subject: z.string(), status: z.enum(['pending', 'in_progress', 'completed']), activeForm: z.string().nullable() });
 export type TaskItem = z.infer<typeof TaskItem>;
 
+export const ScheduledId = z.uuid().brand<'ScheduledId'>();
+export type ScheduledId = z.infer<typeof ScheduledId>;
+
+// A time in milliseconds since the epoch.
+const SendAt = z.number().int();
+
+// A message of yours that the hub sends at sendAt, with how many images and which other files it carries. problem says why the hub could not send it, and it then stays until you send, change or delete it.
+export const ScheduledMessage = z.object({ id: ScheduledId, text: z.string(), images: z.number().int().min(0), documents: z.array(z.string()), sendAt: SendAt, problem: z.string().nullable() });
+export type ScheduledMessage = z.infer<typeof ScheduledMessage>;
+
 export const SessionSummary = z.object({
 	id: SessionId,
 	projectDir: z.string(),
@@ -56,6 +66,8 @@ export const SessionSummary = z.object({
 	apiError: z.object({ continuesAt: z.number().nullable() }).nullable().default(null),
 	// The models that refused a message in this session and the model orfoni moved it to, while it runs on that one. An older hub reports none.
 	modelSwitch: z.object({ refusedBy: z.array(z.string()), to: z.string() }).nullable().default(null),
+	// The messages the hub sends to the session later, in the order they go. An older hub schedules none.
+	scheduled: z.array(ScheduledMessage).default([]),
 });
 export type SessionSummary = z.infer<typeof SessionSummary>;
 
@@ -358,6 +370,14 @@ export type FolderListing = z.infer<typeof FolderListing>;
 export const FileChunk = z.object({ size: z.number().int().min(0), version: z.string().min(1), data: z.base64().refine((data) => base64Bytes(data) <= FILE_CHUNK_BYTES, { message: 'a piece of a file is at most 256 KiB' }) });
 export type FileChunk = z.infer<typeof FileChunk>;
 
+const content = { text: z.string(), images: z.array(MessageImage).max(MAX_IMAGES).default([]), documents: z.array(MessageDocument).max(MAX_DOCUMENTS).default([]) };
+
+export const EMPTY_MESSAGE = 'a message needs text, an image or a file';
+
+export function hasContent({ text, images, documents }: { text: string; images: readonly unknown[]; documents: readonly unknown[] }): boolean {
+	return text !== '' || images.length > 0 || documents.length > 0;
+}
+
 export const ClientRequest = z.discriminatedUnion('method', [
 	z.object({ id, method: z.literal('listSessions') }),
 	z.object({
@@ -365,15 +385,20 @@ export const ClientRequest = z.discriminatedUnion('method', [
 		method: z.literal('startSession'),
 		projectDir: z.string().min(1),
 		prompt: z.string().min(1).optional(),
+		// A first message for later. A hub before this drops the key and starts the session without a message, where it would send a prompt with a time next to it at once.
+		scheduled: z.object({ text: z.string().min(1), sendAt: SendAt }).optional(),
 		title: z.string().min(1).optional(),
 		model: z.string().min(1).optional(),
 		effort: Effort.optional(),
 		permissionMode: PermissionMode.optional(),
 	}),
 	z.object({ id, method: z.literal('openSession'), sessionId: SessionId }),
-	z
-		.object({ id, method: z.literal('send'), sessionId: SessionId, text: z.string(), images: z.array(MessageImage).max(MAX_IMAGES).default([]), documents: z.array(MessageDocument).max(MAX_DOCUMENTS).default([]) })
-		.refine((request) => request.text !== '' || request.images.length > 0 || request.documents.length > 0, { message: 'a message needs text, an image or a file' }),
+	z.object({ id, method: z.literal('send'), sessionId: SessionId, ...content }).refine(hasContent, { message: EMPTY_MESSAGE }),
+	// A hub before these three answers bad_message.
+	z.object({ id, method: z.literal('scheduleMessage'), sessionId: SessionId, ...content, sendAt: SendAt }).refine(hasContent, { message: EMPTY_MESSAGE }),
+	// Changes what it names and leaves the rest as it is. A time that has come sends the message now.
+	z.object({ id, method: z.literal('changeScheduled'), sessionId: SessionId, scheduledId: ScheduledId, text: z.string().optional(), sendAt: SendAt.optional() }),
+	z.object({ id, method: z.literal('cancelScheduled'), sessionId: SessionId, scheduledId: ScheduledId }),
 	z.object({ id, method: z.literal('decide'), requestId: RequestId, decision: Decision }),
 	z.object({ id, method: z.literal('interrupt'), sessionId: SessionId }),
 	z.object({ id, method: z.literal('stopSession'), sessionId: SessionId }),

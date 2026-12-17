@@ -1,10 +1,12 @@
 import { randomUUID } from 'node:crypto';
-import { readdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
+import { readdir, readFile, realpath, rm, stat, utimes, writeFile } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
 import type { SlashCommand as ClaudeCommand, ModelInfo, SDKSessionInfo, SessionMessage } from '@anthropic-ai/claude-agent-sdk';
 import {
 	ClaudeSessionId,
 	Effort,
+	EMPTY_MESSAGE,
+	hasContent,
 	MAX_PAST_CONVERSATIONS,
 	modelName,
 	PermissionMode,
@@ -27,6 +29,7 @@ import {
 	type ProjectDir,
 	type RequestId,
 	type RequestOutcome,
+	type ScheduledId,
 	type SessionRef,
 	type SessionStateKind,
 	type SessionSummary,
@@ -48,6 +51,7 @@ import { paneMemory, scopeMemory, serverMemory, systemMemory, type ScopeMemory }
 import { Registry, type OtherProcess } from './others.js';
 import { PlanUsage } from './plan-usage.js';
 import { PendingRequests, RequestError, type HookResponse } from './requests.js';
+import { heldUploads, newScheduled, nextScheduled, NO_UPLOADS, shownScheduled, type Scheduled, type Uploads } from './scheduled.js';
 import { sentCall } from './send-user-file.js';
 import { SentCopies } from './sent-copies.js';
 import { noticesOf, titleOf } from './session/notices.js';
@@ -61,9 +65,15 @@ import { readTaskFiles } from './task-files.js';
 import { AttachError, sessionTarget, type Tmux } from './tmux.js';
 import { nextWindowStart, windowStarted, type WindowExchange } from './window-start.js';
 
-const STARTUP_TIMEOUT_MS = 30_000;
 const INPUT_READY_DELAY_MS = 2_000;
-const DELIVERY_TIMEOUT_MS = 5_000;
+// How long a message waits for Claude Code to start, and then to confirm it.
+interface Patience {
+	startMs: number;
+	confirmMs: number;
+}
+const ATTENDED: Patience = { startMs: 30_000, confirmMs: 5_000 };
+// Nobody waits at the keyboard for a scheduled message, and nobody is there to send it again.
+const UNATTENDED: Patience = { startMs: 60_000, confirmMs: 60_000 };
 const UPLOAD_LIFETIME_MS = 24 * 3600_000;
 const IMAGE_EXTENSION: Record<ImageType, string> = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/gif': 'gif', 'image/webp': 'webp' };
 
@@ -85,7 +95,7 @@ function sentPrompt(text: string, images: number): (prompt: string) => boolean {
 const PANE_CHECK_INTERVAL_MS = 5_000;
 const ACTIVITY_CHECK_INTERVAL_MS = 1_000;
 const REGISTRY_CHECK_INTERVAL_MS = 5_000;
-const LIMIT_CHECK_INTERVAL_MS = 5_000;
+const DUE_CHECK_INTERVAL_MS = 5_000;
 const WINDOW_CHECK_INTERVAL_MS = 30_000;
 // Claude Code writes a failed turn's entry before it runs the hook, and the tries cover a write that reaches the file a moment later.
 const FAILURE_READ_TRIES = 5;
@@ -242,11 +252,11 @@ function reportedSettings(session: Session, { model, effort, permissionMode }: C
 
 function summary(session: Session): SessionSummary {
 	const { id, projectDir, title, model } = session;
-	return { id, projectDir, title, firstPrompt: model.firstPrompt, claudeSessionId: model.claudeSessionId, state: model.state, stateSince: model.stateSince, lastActiveAt: model.lastActiveAt, summary: model.summary, tasks: taskProgress(model), memory: model.memory, model: model.statusLine?.model ?? null, effort: model.statusLine?.effort ?? null, taskList: model.taskList.length === 0 ? null : model.taskList, activity: model.activity, permissionMode: model.permissionMode, context: model.statusLine?.context ?? null, turnFrom: model.turnFrom, push: model.push, limit: model.limit && { resetsAt: model.limit.resetsAt, continuesAt: model.limit.continueAt }, apiError: model.apiError && { continuesAt: model.apiError.continueAt }, modelSwitch: model.modelSwitch };
+	return { id, projectDir, title, firstPrompt: model.firstPrompt, claudeSessionId: model.claudeSessionId, state: model.state, stateSince: model.stateSince, lastActiveAt: model.lastActiveAt, summary: model.summary, tasks: taskProgress(model), memory: model.memory, model: model.statusLine?.model ?? null, effort: model.statusLine?.effort ?? null, taskList: model.taskList.length === 0 ? null : model.taskList, activity: model.activity, permissionMode: model.permissionMode, context: model.statusLine?.context ?? null, turnFrom: model.turnFrom, push: model.push, limit: model.limit && { resetsAt: model.limit.resetsAt, continuesAt: model.limit.continueAt }, apiError: model.apiError && { continuesAt: model.apiError.continueAt }, modelSwitch: model.modelSwitch, scheduled: model.scheduled.map(shownScheduled) };
 }
 
-const SHOWN = ['state', 'firstPrompt', 'lastActiveAt', 'claudeSessionId', 'summary', 'taskList', 'memory', 'statusLine', 'activity', 'permissionMode', 'turnFrom', 'push', 'limit', 'apiError', 'modelSwitch'] as const satisfies (keyof SessionModel)[];
-const STORED = ['claudeSessionId', 'firstPrompt', 'summary', 'taskList', 'lastTurnEndedAt', 'lastViewedAt', 'lastActiveAt', 'limit', 'apiError', 'modelSwitch', 'ranOn', 'permissionMode'] as const satisfies (keyof SessionModel)[];
+const SHOWN = ['state', 'firstPrompt', 'lastActiveAt', 'claudeSessionId', 'summary', 'taskList', 'memory', 'statusLine', 'activity', 'permissionMode', 'turnFrom', 'push', 'limit', 'apiError', 'modelSwitch', 'scheduled'] as const satisfies (keyof SessionModel)[];
+const STORED = ['claudeSessionId', 'firstPrompt', 'summary', 'taskList', 'lastTurnEndedAt', 'lastViewedAt', 'lastActiveAt', 'limit', 'apiError', 'modelSwitch', 'ranOn', 'permissionMode', 'scheduled'] as const satisfies (keyof SessionModel)[];
 
 function changed(fields: readonly (keyof SessionModel)[], before: SessionModel, after: SessionModel): boolean {
 	return fields.some((field) => before[field] !== after[field]);
@@ -395,8 +405,10 @@ export class Hub {
 	private readonly activityCheck = setInterval(() => void this.checkActivity(), ACTIVITY_CHECK_INTERVAL_MS);
 	private checkingActivity = false;
 	private readonly registryCheck = setInterval(() => void this.refreshOthers(), REGISTRY_CHECK_INTERVAL_MS);
-	private readonly limitCheck = setInterval(() => void this.sendDueContinues(), LIMIT_CHECK_INTERVAL_MS);
-	private continuing = false;
+	private readonly dueCheck = setInterval(() => void this.sendDue(), DUE_CHECK_INTERVAL_MS);
+	private sendingDue = false;
+	// The scheduled message that is on its way to Claude Code.
+	private sendingScheduled: ScheduledId | null = null;
 	private readonly windowCheck = setInterval(() => void this.checkWindowStart(), WINDOW_CHECK_INTERVAL_MS);
 	private startingWindow = false;
 	private planSettings: PlanSettings;
@@ -446,9 +458,9 @@ export class Hub {
 		const taskFiles = await Promise.all(state.sessions.map((stored) => readTaskFiles(options.claudeTasksDir, stored.claudeSessionId)));
 		const firstPrompts = await Promise.all(state.sessions.map((stored) => firstPromptAfterRestart(options, stored)));
 		const now = Date.now();
-		state.sessions.forEach(({ id, projectDir, title, claudeSessionId, createdAt, summary, taskList, lastViewedAt, modelSwitch, ranOn, permissionMode }, index) => {
+		state.sessions.forEach(({ id, projectDir, title, claudeSessionId, createdAt, summary, taskList, lastViewedAt, modelSwitch, ranOn, permissionMode, scheduled }, index) => {
 			const { state: kind, lastTurnEndedAt, lastActiveAt, halt } = restored[index] ?? { state: 'offline', lastTurnEndedAt: null, lastActiveAt: createdAt, halt: NO_HALT };
-			const model: SessionModel = { ...emptySession(now, claudeSessionId), firstPrompt: firstPrompts[index] ?? null, summary, taskList: taskFiles[index] ?? taskList, lastTurnEndedAt, lastViewedAt, lastActiveAt, modelSwitch, ranOn, permissionMode, state: kind, ...halt };
+			const model: SessionModel = { ...emptySession(now, claudeSessionId), firstPrompt: firstPrompts[index] ?? null, summary, taskList: taskFiles[index] ?? taskList, lastTurnEndedAt, lastViewedAt, lastActiveAt, modelSwitch, ranOn, permissionMode, scheduled, state: kind, ...halt };
 			const claude: ClaudeProcess = model.state === 'offline' ? { kind: 'exited' } : { kind: 'running', inputReadyAt: 0 };
 			hub.sessions.set(id, { id, projectDir, title, createdAt, model, claude });
 		});
@@ -461,7 +473,7 @@ export class Hub {
 		clearInterval(this.paneCheck);
 		clearInterval(this.activityCheck);
 		clearInterval(this.registryCheck);
-		clearInterval(this.limitCheck);
+		clearInterval(this.dueCheck);
 		clearInterval(this.windowCheck);
 		this.summarizer.close();
 	}
@@ -567,6 +579,17 @@ export class Hub {
 			case 'send':
 				await this.send(this.session(request.sessionId), request.text, request.images, request.documents);
 				return {};
+			case 'scheduleMessage':
+				await this.schedule(this.session(request.sessionId), request);
+				return {};
+			case 'changeScheduled':
+				this.changeScheduled(this.session(request.sessionId), request);
+				return {};
+			case 'cancelScheduled': {
+				const session = this.session(request.sessionId);
+				this.apply(session, { kind: 'scheduled_done', id: this.scheduled(session, request.scheduledId).id, at: Date.now() });
+				return {};
+			}
 			case 'decide':
 				return { outcome: this.decide(request.requestId, request.decision) };
 			case 'interrupt': {
@@ -662,7 +685,8 @@ export class Hub {
 		request: Extract<ClientRequest, { method: 'startSession' }>,
 	): Promise<{ session: SessionSummary; needsTrust: boolean; memoryWarning?: HubStatus['memory'] }> {
 		const claudeSessionId = ClaudeSessionId.parse(randomUUID());
-		return this.withMemoryWarning(await this.newSession(request.projectDir, request.title ?? null, claudeSessionId, [`--session-id=${claudeSessionId}`], request, { prompt: request.prompt }));
+		const { prompt, scheduled } = request;
+		return this.withMemoryWarning(await this.newSession(request.projectDir, request.title ?? null, claudeSessionId, [`--session-id=${claudeSessionId}`], request, { prompt, scheduled: scheduled ? [newScheduled(scheduled)] : [] }));
 	}
 
 	// Claude Code copies the conversation into the fork's own transcript under the ID --session-id names, so the two sessions go on from the same point.
@@ -806,10 +830,10 @@ export class Hub {
 		claudeSessionId: ClaudeSessionId,
 		identity: string[],
 		settings: ClaudeSettings,
-		{ onFailure = 'drop', inherited, prompt, firstPrompt = null }: { onFailure?: 'drop' | 'keep'; inherited?: Session['inherited']; prompt?: string; firstPrompt?: string | null } = {},
+		{ onFailure = 'drop', inherited, prompt, firstPrompt = null, scheduled = [] }: { onFailure?: 'drop' | 'keep'; inherited?: Session['inherited']; prompt?: string; firstPrompt?: string | null; scheduled?: Scheduled[] } = {},
 	): Promise<{ session: SessionSummary; needsTrust: boolean }> {
 		const now = Date.now();
-		const session: Session = { id: SessionId.parse(randomUUID()), projectDir, title, createdAt: now, model: { ...emptySession(now, claudeSessionId), firstPrompt }, claude: { kind: 'exited' }, inherited };
+		const session: Session = { id: SessionId.parse(randomUUID()), projectDir, title, createdAt: now, model: { ...emptySession(now, claudeSessionId), firstPrompt, scheduled }, claude: { kind: 'exited' }, inherited };
 		const needsTrust = await this.needsTrust(projectDir);
 		this.sessions.set(session.id, session);
 		try {
@@ -941,23 +965,28 @@ export class Hub {
 		}
 	}
 
-	private async send(session: Session, text: string, images: MessageImage[] = [], documents: MessageDocument[] = [], settings: ClaudeSettings = reportedSettings(session)): Promise<void> {
+	private async send(session: Session, text: string, images: MessageImage[] = [], documents: MessageDocument[] = []): Promise<void> {
+		// No files are written for a session that takes no input.
+		if (images.length > 0 || documents.length > 0) this.assertTakesInput(session);
+		await this.deliver(session, text, await this.saveUploads(images, documents));
+	}
+
+	private async deliver(session: Session, text: string, uploads: Uploads = NO_UPLOADS, { settings = reportedSettings(session), patience = ATTENDED }: { settings?: ClaudeSettings; patience?: Patience } = {}): Promise<void> {
 		// Slash commands and bash mode do not always fire UserPromptSubmit, so only plain text waits for it. Behind an image or a file, a slash is plain text.
-		const attached = images.length > 0 || documents.length > 0;
+		const attached = uploads.images.length > 0 || uploads.documents.length > 0;
 		const question = attached ? null : asideQuestion(text);
 		if (question !== null) return this.ask(session, question);
 		const confirmable = attached || (!text.startsWith('/') && !text.startsWith('!'));
 		this.assertTakesInput(session);
-		const uploads = await this.saveUploads(images, documents);
 		// Claude Code reads a file that the message mentions with @, or gives Claude its path when it is binary or too large to read whole. A space after each mention closes the file suggestions that the mention opens, which an Enter would otherwise pick from, and Claude Code trims it off the end of the message.
 		const typed = `${uploads.documents.map((path) => `@${path} `).join('')}${text}`;
-		const sent = sentPrompt(typed, images.length);
+		const sent = sentPrompt(typed, uploads.images.length);
 		const delivery = (timeoutMs: number, typing?: Promise<void>) => (confirmable ? this.waitForHook(session, (event) => event.type === 'prompt' && sent(event.text), timeoutMs, typing) : Promise.resolve(true));
 		if (session.claude.kind === 'exited' && !attached) {
-			const delivered = delivery(STARTUP_TIMEOUT_MS);
+			const delivered = delivery(patience.startMs);
 			await this.killTmux((name) => name === tmuxName(session.id));
 			await this.launch(session, await this.resumeIdentity(session), settings, text);
-			if (!(await delivered)) throw new HubError('not_delivered', `claude did not confirm the message within ${STARTUP_TIMEOUT_MS / 1000} s`);
+			if (!(await delivered)) throw new HubError('not_delivered', `claude did not confirm the message within ${patience.startMs / 1000} s`);
 			return;
 		}
 		// Claude Code attaches an image only from a paste, which a prompt on its command line is not, so it starts first and takes the message like a running session. A file goes the same way, so that a message reaches Claude Code one way whatever it carries.
@@ -965,8 +994,8 @@ export class Hub {
 			await this.killTmux((name) => name === tmuxName(session.id));
 			await this.launch(session, await this.resumeIdentity(session), settings);
 		}
-		if (session.claude.kind === 'launching' && !(await this.waitForHook(session, (event) => event.type === 'session_start', STARTUP_TIMEOUT_MS))) {
-			throw new HubError('not_ready', `Claude Code did not start within ${STARTUP_TIMEOUT_MS / 1000} s`);
+		if (session.claude.kind === 'launching' && !(await this.waitForHook(session, (event) => event.type === 'session_start', patience.startMs))) {
+			throw new HubError('not_ready', `Claude Code did not start within ${patience.startMs / 1000} s`);
 		}
 		const { claude } = session;
 		if (claude.kind !== 'running') throw new HubError('not_ready', `claude exited in session ${session.id} before it took the message`);
@@ -974,11 +1003,34 @@ export class Hub {
 		if (untilInputReady > 0) await delay(untilInputReady);
 		this.assertTakesInput(session);
 		const typing = this.options.tmux.submit(tmuxName(session.id), typed, uploads.images);
-		const delivered = delivery(DELIVERY_TIMEOUT_MS, typing);
+		const delivered = delivery(patience.confirmMs, typing);
 		await typing.catch((error: unknown) => {
 			throw error instanceof AttachError ? new HubError('not_delivered', error.message) : error;
 		});
-		if (!(await delivered)) throw new HubError('not_delivered', `Claude Code did not confirm the message within ${DELIVERY_TIMEOUT_MS / 1000} s`);
+		if (!(await delivered)) throw new HubError('not_delivered', `Claude Code did not confirm the message within ${patience.confirmMs / 1000} s`);
+	}
+
+	private async schedule(session: Session, { text, images = [], documents = [], sendAt }: Extract<ClientRequest, { method: 'scheduleMessage' }>): Promise<void> {
+		const uploads = await this.saveUploads(images, documents);
+		// You may have removed the session while the hub saved the files.
+		this.apply(this.session(session.id), { kind: 'message_scheduled', message: newScheduled({ text, uploads, sendAt }), at: Date.now() });
+		void this.sendDue();
+	}
+
+	private changeScheduled(session: Session, { scheduledId, ...change }: Extract<ClientRequest, { method: 'changeScheduled' }>): void {
+		const message = this.scheduled(session, scheduledId);
+		const { text = message.text, sendAt = message.sendAt } = change;
+		if (!hasContent({ text, ...message.uploads })) throw new HubError('bad_message', EMPTY_MESSAGE);
+		this.apply(session, { kind: 'scheduled_changed', id: scheduledId, text, sendAt, at: Date.now() });
+		void this.sendDue();
+	}
+
+	// A scheduled message you can still change or delete.
+	private scheduled(session: Session, id: ScheduledId): Scheduled {
+		const message = session.model.scheduled.find((candidate) => candidate.id === id);
+		if (!message) throw new HubError('not_found', 'This message is no longer scheduled.');
+		if (this.sendingScheduled === id) throw new HubError('not_ready', 'orfoni is sending this message right now.');
+		return message;
 	}
 
 	// Claude Code shows the answer to /btw in its terminal and nowhere else, so the hub asks the question itself. The question shows in the chat at once and the answer once Claude has given it, which leaves the message box free meanwhile, and Claude can be asked while it works or waits on you.
@@ -1006,13 +1058,13 @@ export class Hub {
 		return join(this.options.stateDir, 'uploads');
 	}
 
-	// Claude Code keeps an image in the transcript once its path is pasted, and a text file or a PDF once Claude has read it, which it does in the turn the message starts. Claude opens other files with its tools while it works on them, mostly in that turn too, so a day is plenty. A file keeps its name in a folder of its own, so that Claude and the chat see the name.
-	private async saveUploads(images: MessageImage[], documents: MessageDocument[]): Promise<{ images: string[]; documents: string[] }> {
-		if (images.length === 0 && documents.length === 0) return { images: [], documents: [] };
+	// Claude Code keeps an image in the transcript once its path is pasted, and a text file or a PDF once Claude has read it, which it does in the turn the message starts. Claude opens other files with its tools while it works on them, mostly in that turn too, so a day is plenty. A scheduled message keeps its files until it goes. A file keeps its name in a folder of its own, so that Claude and the chat see the name.
+	private async saveUploads(images: MessageImage[], documents: MessageDocument[]): Promise<Uploads> {
+		if (images.length === 0 && documents.length === 0) return NO_UPLOADS;
 		const dir = this.uploadsDir();
 		await privateDir(dir);
-		for (const name of await readdir(dir)) {
-			const path = join(dir, name);
+		const held = new Set([...this.sessions.values()].flatMap(({ model }) => model.scheduled.flatMap(heldUploads)));
+		for (const path of (await readdir(dir)).map((name) => join(dir, name)).filter((path) => !held.has(path))) {
 			const { mtimeMs } = await stat(path).catch(() => ({ mtimeMs: Infinity }));
 			if (mtimeMs < Date.now() - UPLOAD_LIFETIME_MS) await rm(path, { recursive: true, force: true });
 		}
@@ -1325,7 +1377,7 @@ export class Hub {
 			// You wrote or stopped Claude meanwhile.
 			if (session.model.refusal !== refusal || this.sessions.get(session.id) !== session) return;
 			this.apply(session, { kind: 'continuing', at: Date.now() });
-			await this.send(session, CONTINUE_TEXT, [], [], settings);
+			await this.deliver(session, CONTINUE_TEXT, NO_UPLOADS, { settings });
 		} catch (error) {
 			this.options.log(`orfoni-hub: moving the refused message of session ${session.id} to ${refusal.to} failed: ${(error as Error).message}`);
 			if (this.sessions.get(session.id) === session) this.apply(session, { kind: 'continue_dropped', note: `orfoni could not send this message to ${modelName(refusal.to)}: ${(error as Error).message}`, at: Date.now() });
@@ -1346,25 +1398,66 @@ export class Hub {
 		});
 	}
 
-	// One session after the other, so the sessions a limit or an outage stopped together do not all start again in the same second.
-	private async sendDueContinues(): Promise<void> {
-		if (this.continuing) return;
-		this.continuing = true;
+	// One after the other, so no two go into one session at once, and the sessions a limit or an outage stopped together do not all start again in the same second.
+	private async sendDue(): Promise<void> {
+		if (this.sendingDue) return;
+		this.sendingDue = true;
 		try {
-			for (const session of [...this.sessions.values()]) {
-				const due = session.model.limit?.continueAt ?? session.model.apiError?.continueAt ?? null;
-				if (due === null || Date.now() < due || this.sessions.get(session.id) !== session) continue;
-				this.apply(session, { kind: 'continuing', at: Date.now() });
-				try {
-					await this.send(session, CONTINUE_TEXT);
-				} catch (error) {
-					this.options.log(`orfoni-hub: sending continue to session ${session.id} failed: ${(error as Error).message}`);
-					this.apply(session, { kind: 'continue_dropped', note: `orfoni could not send continue: ${(error as Error).message}`, at: Date.now() });
-				}
-			}
+			for (let due = this.nextDue(); due; due = this.nextDue()) await (due.message ? this.sendScheduled(due.session, due.message) : this.sendContinue(due.session));
 		} finally {
-			this.continuing = false;
+			this.sendingDue = false;
 		}
+	}
+
+	// What the hub sends by itself now: a scheduled message whose time has come, or else a continue, which a message from you before it makes needless.
+	private nextDue(): { session: Session; message?: Scheduled } | undefined {
+		const now = Date.now();
+		for (const session of this.sessions.values()) {
+			const { model } = session;
+			// A session that waits on you takes no input, and one the hub moves to another model is about to start again.
+			const message = waitsOnYou(model.state) || model.refusal?.step === 'switching' ? undefined : nextScheduled(model.scheduled, now);
+			if (message) return { session, message };
+			const continueAt = model.limit?.continueAt ?? model.apiError?.continueAt ?? null;
+			if (continueAt !== null && now >= continueAt) return { session };
+		}
+		return undefined;
+	}
+
+	private async sendContinue(session: Session): Promise<void> {
+		this.apply(session, { kind: 'continuing', at: Date.now() });
+		try {
+			await this.deliver(session, CONTINUE_TEXT);
+		} catch (error) {
+			this.options.log(`orfoni-hub: sending continue to session ${session.id} failed: ${(error as Error).message}`);
+			this.apply(session, { kind: 'continue_dropped', note: `orfoni could not send continue: ${(error as Error).message}`, at: Date.now() });
+		}
+	}
+
+	// The message leaves the schedule only once Claude Code has confirmed it, so a hub that dies in between sends it twice at worst and never loses it.
+	private async sendScheduled(session: Session, message: Scheduled): Promise<void> {
+		const { id, text, uploads } = message;
+		this.sendingScheduled = id;
+		try {
+			await this.assertNoLostDialog(session);
+			// Claude has a day to read the files from now on, as with a message that goes at once.
+			const now = new Date();
+			await Promise.all(heldUploads(message).map((path) => utimes(path, now, now)));
+			await this.deliver(session, text, uploads, { patience: UNATTENDED });
+			if (this.sessions.get(session.id) === session) this.apply(session, { kind: 'scheduled_done', id, at: Date.now() });
+		} catch (error) {
+			// Claude asked you something just before the message went in, so it waits for your answer like any other.
+			if (error instanceof HubError && error.code === 'not_ready' && waitsOnYou(session.model.state)) return;
+			this.options.log(`orfoni-hub: sending a scheduled message to session ${session.id} failed: ${(error as Error).message}`);
+			if (this.sessions.get(session.id) === session) this.apply(session, { kind: 'scheduled_failed', id, problem: (error as Error).message, at: Date.now() });
+		} finally {
+			this.sendingScheduled = null;
+		}
+	}
+
+	// A Claude Code that ran on through a hub restart can stand at a dialog whose request the hub no longer knows, and the Enter that sends a message would give that dialog its first answer, Yes.
+	private async assertNoLostDialog({ id, claude }: Session): Promise<void> {
+		if (claude.kind !== 'running' || claude.inputReadyAt !== 0) return;
+		if (dialogOpensOnNo(await this.options.tmux.capturePane(tmuxName(id))) !== undefined) throw new HubError('not_ready', 'Claude Code waits at a dialog in its terminal from before the hub restarted. Answer it there, then send this message.');
 	}
 
 	private paneExited(session: Session): void {
@@ -1477,6 +1570,7 @@ export class Hub {
 						modelSwitch: model.modelSwitch,
 						ranOn: model.ranOn,
 						permissionMode: model.permissionMode,
+						scheduled: model.scheduled,
 					})),
 					summaries: this.summarizer.budget,
 					plan: { ...this.planSettings, lastWindowStart: this.lastWindowStart },

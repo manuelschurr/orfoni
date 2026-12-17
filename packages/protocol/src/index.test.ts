@@ -205,7 +205,7 @@ describe('milestone 3 fields', () => {
 
 	test('a session summary from an older hub gets null summary, tasks, and memory', () => {
 		const message = parseHubMessage(JSON.stringify({ type: 'sessionUpdated', session: base }));
-		expect(message).toEqual({ type: 'sessionUpdated', session: { ...base, firstPrompt: null, lastActiveAt: null, summary: null, tasks: null, memory: null, model: null, effort: null, taskList: null, activity: null, permissionMode: null, context: null, turnFrom: null, push: null, limit: null, apiError: null, modelSwitch: null } });
+		expect(message).toEqual({ type: 'sessionUpdated', session: { ...base, firstPrompt: null, lastActiveAt: null, summary: null, tasks: null, memory: null, model: null, effort: null, taskList: null, activity: null, permissionMode: null, context: null, turnFrom: null, push: null, limit: null, apiError: null, modelSwitch: null, scheduled: [] } });
 	});
 
 	test('a session summary carries its summary, task progress, and memory', () => {
@@ -227,6 +227,7 @@ describe('milestone 3 fields', () => {
 			limit: { resetsAt: 1794268800000, continuesAt: null },
 			apiError: { continuesAt: 1794268830000 },
 			modelSwitch: { refusedBy: ['claude-opus-5-5'], to: 'claude-opus-4-8' },
+			scheduled: [],
 		};
 		expect(parseHubMessage(JSON.stringify({ type: 'sessionUpdated', session }))).toEqual({ type: 'sessionUpdated', session });
 	});
@@ -398,6 +399,33 @@ describe('earlier conversations', () => {
 		const listed = { claudeSessionId: conversation, title: 'Second swarm cloud session', firstPrompt: null, lastModified: 1793467295098 };
 		expect(PastConversation.parse(listed)).toEqual(listed);
 		expect(() => PastConversation.parse({ ...listed, claudeSessionId: 'not-a-uuid' })).toThrow();
+	});
+});
+
+describe('scheduled messages', () => {
+	const scheduledId = '0b6c2e1a-1111-4222-8333-944455556666';
+
+	test('a message for later carries what a message sent now does, and a time', () => {
+		expect(parseClientRequest('{"id":1,"method":"scheduleMessage","sessionId":"s1","text":"go on","sendAt":1797195600000}')).toEqual({ id: 1, method: 'scheduleMessage', sessionId: 's1', text: 'go on', images: [], documents: [], sendAt: 1797195600000 });
+		expectBadMessage('{"id":1,"method":"scheduleMessage","sessionId":"s1","text":"","sendAt":1797195600000}');
+		expectBadMessage('{"id":1,"method":"scheduleMessage","sessionId":"s1","text":"go on"}');
+	});
+
+	test('a change names the message and only what changes', () => {
+		expect(parseClientRequest(`{"id":2,"method":"changeScheduled","sessionId":"s1","scheduledId":"${scheduledId}","sendAt":1797195600000}`)).toEqual({ id: 2, method: 'changeScheduled', sessionId: 's1', scheduledId, sendAt: 1797195600000 });
+		expect(parseClientRequest(`{"id":3,"method":"cancelScheduled","sessionId":"s1","scheduledId":"${scheduledId}"}`)).toEqual({ id: 3, method: 'cancelScheduled', sessionId: 's1', scheduledId });
+	});
+
+	test('a session starts with a first message for later, which needs text', () => {
+		expect(parseClientRequest('{"id":4,"method":"startSession","projectDir":"/p","scheduled":{"text":"go","sendAt":5}}')).toEqual({ id: 4, method: 'startSession', projectDir: '/p', scheduled: { text: 'go', sendAt: 5 } });
+		expectBadMessage('{"id":4,"method":"startSession","projectDir":"/p","scheduled":{"text":"","sendAt":5}}');
+	});
+
+	test('a session lists its messages for later, and one from an older hub has none', () => {
+		const session = { id: 's1', projectDir: '/p', title: null, claudeSessionId: null, state: 'idle', stateSince: 1 };
+		expect(SessionSummary.parse(session).scheduled).toEqual([]);
+		const scheduled = [{ id: scheduledId, text: 'go on', images: 1, documents: ['notes.md'], sendAt: 1797195600000, problem: null }];
+		expect(SessionSummary.parse({ ...session, scheduled }).scheduled).toEqual(scheduled);
 	});
 });
 

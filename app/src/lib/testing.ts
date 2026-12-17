@@ -53,6 +53,7 @@ export function summary(id: string, state: SessionStateKind = 'idle', changes: P
 		limit: null,
 		apiError: null,
 		modelSwitch: null,
+		scheduled: [],
 		...changes,
 	};
 }

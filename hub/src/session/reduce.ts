@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { modelName, modelNames, plainModel, withUploadNames, type ChatItem, type ClaudeSessionId, type PermissionMode, type RequestId, type RequestOutcome, type SessionStateKind, type TaskItem } from '@orfoni/protocol';
+import { modelName, modelNames, plainModel, withUploadNames, type ChatItem, type ClaudeSessionId, type PermissionMode, type RequestId, type RequestOutcome, type ScheduledId, type SessionStateKind, type TaskItem } from '@orfoni/protocol';
 import { z } from 'zod';
 import type { Activity } from '../activity.js';
 import type { AsideAnswer } from '../aside.js';
@@ -10,6 +10,7 @@ import type { Summary } from '../summaries.js';
 import { continueAfterError, passes } from '../limit.js';
 import { peerMessages } from '../peer-message.js';
 import { nextModel } from '../refusal.js';
+import { inOrder, type Scheduled } from '../scheduled.js';
 import { taskNotice } from '../task-notification.js';
 import { sameTaskList, trackTasks, type PendingTaskCall } from './tasks.js';
 
@@ -51,6 +52,8 @@ export interface SessionModel {
 	modelSwitch: { refusedBy: string[]; to: string } | null;
 	// The hub is sending continue, so the next message is its own and not one from you.
 	continuing: boolean;
+	// Your messages for later, in the order they go. They belong to the session and not to its conversation, so /clear keeps them, and so do Stop and a hub restart.
+	scheduled: Scheduled[];
 }
 
 // A message that a model refused, from the turn that failed on it until Claude gets somewhere with it on another model. tried holds the models it has been on, the first that refused it leading.
@@ -83,6 +86,11 @@ export type SessionInput =
 	| { kind: 'refusal_read'; model: string | null; at: number }
 	| { kind: 'continuing'; at: number }
 	| { kind: 'continue_dropped'; note: string; at: number }
+	| { kind: 'message_scheduled'; message: Scheduled; at: number }
+	| { kind: 'scheduled_changed'; id: ScheduledId; text: string; sendAt: number; at: number }
+	| { kind: 'scheduled_failed'; id: ScheduledId; problem: string; at: number }
+	// Claude Code confirmed the message, or you deleted it.
+	| { kind: 'scheduled_done'; id: ScheduledId; at: number }
 	| { kind: 'aside_asked'; id: string; question: string; at: number }
 	| { kind: 'aside_answered'; id: string; answer: AsideAnswer; at: number };
 
@@ -94,7 +102,7 @@ export function endsSession(event: HookEvent): boolean {
 }
 
 export function emptySession(at: number, claudeSessionId: ClaudeSessionId): SessionModel {
-	return { state: 'idle', stateSince: at, claudeSessionId, chat: [], firstPrompt: null, openRequests: [], viewing: false, chatStartedAt: null, summary: null, taskList: [], pendingTaskCalls: [], memory: null, statusLine: null, ranOn: null, activity: null, permissionMode: null, turnFrom: null, push: null, lastTurnEndedAt: null, lastViewedAt: null, lastActiveAt: at, limit: null, apiError: null, continues: 0, refusal: null, modelSwitch: null, continuing: false };
+	return { state: 'idle', stateSince: at, claudeSessionId, chat: [], firstPrompt: null, openRequests: [], viewing: false, chatStartedAt: null, summary: null, taskList: [], pendingTaskCalls: [], memory: null, statusLine: null, ranOn: null, activity: null, permissionMode: null, turnFrom: null, push: null, lastTurnEndedAt: null, lastViewedAt: null, lastActiveAt: at, limit: null, apiError: null, continues: 0, refusal: null, modelSwitch: null, continuing: false, scheduled: [] };
 }
 
 export function unread({ lastTurnEndedAt, lastViewedAt }: Pick<SessionModel, 'lastTurnEndedAt' | 'lastViewedAt'>): boolean {
@@ -393,6 +401,14 @@ function step(model: SessionModel, input: SessionInput): SessionModel {
 		}
 		case 'continue_dropped':
 			return noticed({ ...model, continuing: false, refusal: null }, input.note, at);
+		case 'message_scheduled':
+			return { ...model, scheduled: inOrder([...model.scheduled, input.message]) };
+		case 'scheduled_changed':
+			return { ...model, scheduled: inOrder(model.scheduled.map((message) => (message.id === input.id ? { ...message, text: input.text, sendAt: input.sendAt, problem: null } : message))) };
+		case 'scheduled_failed':
+			return { ...model, scheduled: model.scheduled.map((message) => (message.id === input.id ? { ...message, problem: input.problem } : message)) };
+		case 'scheduled_done':
+			return { ...model, scheduled: model.scheduled.filter((message) => message.id !== input.id) };
 		// A side question changes nothing about the session, since Claude Code keeps it out of the conversation.
 		case 'aside_asked':
 			return { ...model, chat: [...model.chat, { kind: 'aside', id: input.id, question: input.question, status: 'asking', text: '', at }] };

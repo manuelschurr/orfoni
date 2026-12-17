@@ -1,7 +1,7 @@
 import { chmodSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { ClaudeSessionId, SessionId } from '@orfoni/protocol';
+import { ClaudeSessionId, ScheduledId, SessionId } from '@orfoni/protocol';
 import { describe, expect, test } from 'vitest';
 import { loadState, saveState, type HubState } from './store.js';
 
@@ -32,6 +32,7 @@ const state: HubState = {
 			modelSwitch: { refusedBy: ['claude-opus-5-5'], to: 'claude-opus-4-8' },
 			ranOn: { model: 'claude-opus-4-8', effort: 'xhigh' },
 			permissionMode: 'auto',
+			scheduled: [{ id: ScheduledId.parse('0b6c2e1a-1111-4222-8333-944455556666'), text: 'Start on the next part', uploads: { images: ['/state/uploads/a.png'], documents: ['/state/uploads/b/notes.md'] }, sendAt: 9500, problem: null }],
 		},
 		{
 			id: SessionId.parse('s-2'),
@@ -50,6 +51,7 @@ const state: HubState = {
 			modelSwitch: null,
 			ranOn: null,
 			permissionMode: null,
+			scheduled: [],
 		},
 	],
 	summaries: { day: '2026-10-27', requests: 12, spentUsd: 0.0042 },
@@ -123,7 +125,7 @@ describe('store', () => {
 		const loaded = await loadState(path, (line) => logged.push(line));
 		expect(loaded).toEqual({
 			version: 3,
-			sessions: milestone1.sessions.map((session) => ({ ...session, summary: null, taskList: [], lastTurnEndedAt: null, lastViewedAt: null, lastActiveAt: null, limit: null, apiError: null, firstPrompt: null, modelSwitch: null, ranOn: null, permissionMode: null })),
+			sessions: milestone1.sessions.map((session) => ({ ...session, summary: null, taskList: [], lastTurnEndedAt: null, lastViewedAt: null, lastActiveAt: null, limit: null, apiError: null, firstPrompt: null, modelSwitch: null, ranOn: null, permissionMode: null, scheduled: [] })),
 			summaries: null,
 			plan,
 		});
@@ -155,8 +157,9 @@ describe('store', () => {
 					modelSwitch: null,
 					ranOn: null,
 					permissionMode: null,
+					scheduled: [],
 				},
-				{ ...second, taskList: [], lastActiveAt: null, limit: null, apiError: null, firstPrompt: null, modelSwitch: null, ranOn: null, permissionMode: null },
+				{ ...second, taskList: [], lastActiveAt: null, limit: null, apiError: null, firstPrompt: null, modelSwitch: null, ranOn: null, permissionMode: null, scheduled: [] },
 			],
 			summaries: beforeTaskLists.summaries,
 			plan,
@@ -214,6 +217,14 @@ describe('store', () => {
 		writeFileSync(path, JSON.stringify({ ...state, sessions: state.sessions.map(({ ranOn: _, permissionMode: __, ...session }) => session) }));
 		const logged: string[] = [];
 		expect(await loadState(path, (line) => logged.push(line))).toEqual({ ...state, sessions: state.sessions.map((session) => ({ ...session, ranOn: null, permissionMode: null })) });
+		expect(logged).toEqual([]);
+	});
+
+	test('a version 3 file from before scheduled messages loads with none, without a migration', async () => {
+		const path = join(scratch(), 'state.json');
+		writeFileSync(path, JSON.stringify({ ...state, sessions: state.sessions.map(({ scheduled: _, ...session }) => session) }));
+		const logged: string[] = [];
+		expect(await loadState(path, (line) => logged.push(line))).toEqual({ ...state, sessions: state.sessions.map((session) => ({ ...session, scheduled: [] })) });
 		expect(logged).toEqual([]);
 	});
 

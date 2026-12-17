@@ -3,7 +3,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSyn
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import type { SDKSessionInfo, SessionMessage } from '@anthropic-ai/claude-agent-sdk';
-import { FILE_CHUNK_BYTES, MAX_FILE_BYTES, MAX_FOLDER_ENTRIES, sentFileRef, type ChatItem, type ClaudeSessionId, type ClientRequest, type FileChunk, type FolderListing, type HubMessage, type HubStatus, type OtherSession, type PastConversation, type SessionId, type SessionSummary } from '@orfoni/protocol';
+import { FILE_CHUNK_BYTES, MAX_FILE_BYTES, MAX_FOLDER_ENTRIES, sentFileRef, type ChatItem, type ClaudeSessionId, type ClientRequest, type FileChunk, type FolderListing, type HubMessage, type HubStatus, type OtherSession, type PastConversation, type ScheduledId, type ScheduledMessage, type SessionId, type SessionSummary } from '@orfoni/protocol';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { documentName, Hub, type HubOptions } from './hub.js';
 import { Registry } from './others.js';
@@ -350,7 +350,7 @@ describe('startSession', () => {
 		]);
 		expect(JSON.parse(readFileSync(settings, 'utf8'))).toEqual(hookSettings(SOCKET, null, join(dir, 'uploads')));
 		expect(started).toEqual({
-			session: { id, projectDir: PROJECT, title: 'Notes', firstPrompt: null, claudeSessionId: claude, state: 'idle', stateSince: T0, lastActiveAt: T0, summary: null, tasks: null, memory: null, model: null, effort: null, taskList: null, activity: null, permissionMode: 'plan', context: null, turnFrom: null, push: null, limit: null, apiError: null, modelSwitch: null },
+			session: { id, projectDir: PROJECT, title: 'Notes', firstPrompt: null, claudeSessionId: claude, state: 'idle', stateSince: T0, lastActiveAt: T0, summary: null, tasks: null, memory: null, model: null, effort: null, taskList: null, activity: null, permissionMode: 'plan', context: null, turnFrom: null, push: null, limit: null, apiError: null, modelSwitch: null, scheduled: [] },
 			needsTrust: true,
 		});
 		expect(claude).not.toBe(id);
@@ -2092,7 +2092,7 @@ describe('portSession', () => {
 		]);
 		expect(JSON.parse(readFileSync(settings, 'utf8'))).toEqual(hookSettings(SOCKET, null, join(dir, 'uploads')));
 		expect(response.result).toEqual({
-			session: { id: session.id, projectDir: OTHER_PROJECT, title: 'swarm-73', firstPrompt: null, claudeSessionId: OTHER, state: 'idle', stateSince: expect.any(Number), lastActiveAt: expect.any(Number), summary: null, tasks: null, memory: null, model: null, effort: null, taskList: null, activity: null, permissionMode: 'auto', context: null, turnFrom: null, push: null, limit: null, apiError: null, modelSwitch: null },
+			session: { id: session.id, projectDir: OTHER_PROJECT, title: 'swarm-73', firstPrompt: null, claudeSessionId: OTHER, state: 'idle', stateSince: expect.any(Number), lastActiveAt: expect.any(Number), summary: null, tasks: null, memory: null, model: null, effort: null, taskList: null, activity: null, permissionMode: 'auto', context: null, turnFrom: null, push: null, limit: null, apiError: null, modelSwitch: null, scheduled: [] },
 			needsTrust: true,
 		});
 		expect(kills).toEqual([[4321, 'SIGTERM']]);
@@ -3335,6 +3335,358 @@ describe('window start', () => {
 	});
 });
 
+describe('scheduled messages', () => {
+	const TEN_PM = T0 + 9 * 3_600_000;
+	const typed = () => fake.of('submit').map(([, text]) => text);
+	const waiting = (client: TestClient, id: SessionId): ScheduledMessage[] => client.session(id)?.scheduled ?? [];
+	const failedNotices = (client: TestClient) => client.messages.flatMap((message) => (message.type === 'notice' && message.kind === 'failed' ? [message] : []));
+
+	async function schedule(client: TestClient, sessionId: SessionId, text: string, sendAt = TEN_PM, files: Partial<Params<'scheduleMessage'>> = {}): Promise<ScheduledId> {
+		const before = new Set(waiting(client, sessionId).map((message) => message.id));
+		await client.ok('scheduleMessage', { sessionId, text, images: [], documents: [], sendAt, ...files });
+		return waiting(client, sessionId).find((message) => !before.has(message.id))!.id;
+	}
+
+	// Moves the clock on without running the hub's checks of every second in between, which would take seconds for the hours here.
+	function waitUntil(at: number): void {
+		if (at > Date.now()) vi.setSystemTime(at);
+	}
+
+	// The hub looks every five seconds for a message that is due, so the clock stops at the moment it goes.
+	async function untilTyped(count: number, at = TEN_PM): Promise<void> {
+		waitUntil(at);
+		await stepUntil(() => typed().length === count, 10_000);
+	}
+
+	async function takes(client: TestClient, { id, claude }: { id: SessionId; claude: ClaudeSessionId }, prompt: string, left: number): Promise<void> {
+		await hub.hook(id, body('UserPromptSubmit', claude, { prompt }));
+		await untilRealTime(() => waiting(client, id).length === left);
+	}
+
+	async function restart(saved: string, running: string[] = []): Promise<TestClient> {
+		await untilRealTime(() => existsSync(join(dir, 'state.json')) && readFileSync(join(dir, 'state.json'), 'utf8').includes(saved));
+		hub.close();
+		return startHub(fakeTmux(running));
+	}
+
+	test('a message goes at its time, while no app is open, and leaves the schedule once Claude Code has confirmed it', async () => {
+		const client = await startHub();
+		const session = await ready(client);
+		const scheduledId = await schedule(client, session.id, 'Start on part two');
+		expect(waiting(client, session.id)).toEqual([{ id: scheduledId, text: 'Start on part two', images: 0, documents: [], sendAt: TEN_PM, problem: null }]);
+		client.close();
+		waitUntil(TEN_PM - 30_000);
+		await step(29_000);
+		expect(typed()).toEqual([]);
+		await untilTyped(1);
+		expect(Date.now()).toBeLessThan(TEN_PM + 6000);
+		expect(fake.of('submit')).toEqual([[`orfoni-${session.id}`, 'Start on part two']]);
+
+		const later = new TestClient(hub);
+		expect(await later.ok('listSessions', {})).toEqual([expect.objectContaining({ scheduled: [expect.objectContaining({ id: scheduledId })] })]);
+		await hub.hook(session.id, body('UserPromptSubmit', session.claude, { prompt: 'Start on part two' }));
+		await untilRealTime(() => later.session(session.id)?.scheduled.length === 0);
+		expect(later.session(session.id)).toMatchObject({ state: 'working', turnFrom: 'you' });
+		await vi.advanceTimersByTimeAsync(600_000);
+		expect(typed()).toHaveLength(1);
+		expect(failedNotices(later)).toEqual([]);
+		expect(logs).toEqual([]);
+	});
+
+	test('a message goes into a turn that is under way, as one sent then would, and a command leaves without a confirmation', async () => {
+		const client = await startHub();
+		const session = await ready(client);
+		await hub.hook(session.id, body('UserPromptSubmit', session.claude, { prompt: 'hi' }));
+		await schedule(client, session.id, 'Also check the logs');
+		await untilTyped(1);
+		await takes(client, session, 'Also check the logs', 0);
+		await schedule(client, session.id, '/compact', Date.now() + 60_000);
+		await untilTyped(2, Date.now() + 60_000);
+		await untilRealTime(() => waiting(client, session.id).length === 0);
+		expect(typed()).toEqual(['Also check the logs', '/compact']);
+	});
+
+	test('two messages of a session go in the order of their times, the second once Claude Code has confirmed the first', async () => {
+		const client = await startHub();
+		const session = await ready(client);
+		await schedule(client, session.id, 'second', TEN_PM + 1000);
+		await schedule(client, session.id, 'first', TEN_PM);
+		expect(waiting(client, session.id).map(({ text }) => text)).toEqual(['first', 'second']);
+		await untilTyped(1, TEN_PM + 1000);
+		await step(2000);
+		expect(typed()).toEqual(['first']);
+		await takes(client, session, 'first', 1);
+		await stepUntil(() => typed().length === 2);
+		expect(typed()).toEqual(['first', 'second']);
+		await takes(client, session, 'second', 0);
+	});
+
+	test('a message whose time comes while Claude waits for an answer goes once you have given it', async () => {
+		const client = await startHub();
+		const session = await ready(client);
+		await schedule(client, session.id, 'and then this');
+		waitUntil(TEN_PM - 10_000);
+		void hub.hook(session.id, body('PermissionRequest', session.claude));
+		await vi.advanceTimersByTimeAsync(60_000);
+		expect(typed()).toEqual([]);
+		expect(waiting(client, session.id)).toMatchObject([{ text: 'and then this', problem: null }]);
+		const approval = client.chat(session.id).find((item) => item.kind === 'approval');
+		if (approval?.kind !== 'approval') throw new Error('expected an approval');
+		await client.ok('decide', { requestId: approval.requestId, decision: { type: 'allow' } });
+		await stepUntil(() => typed().length === 1, 10_000);
+		await takes(client, session, 'and then this', 0);
+		expect(failedNotices(client)).toEqual([]);
+	});
+
+	test('Claude asking something while the hub waits for Claude Code to take input keeps the message waiting, without a problem', async () => {
+		const client = await startHub();
+		const session = await start(client);
+		await schedule(client, session.id, 'go on', Date.now());
+		await hub.hook(session.id, body('SessionStart', session.claude));
+		void hub.hook(session.id, body('PermissionRequest', session.claude));
+		await step(10_000);
+		expect(typed()).toEqual([]);
+		expect(waiting(client, session.id)).toMatchObject([{ text: 'go on', problem: null }]);
+	});
+
+	test('a message to a session that ended starts it again on the model, effort and mode it ran on, after a hub restart too', async () => {
+		const client = await startHub();
+		const { id, claude, settings } = await ready(client);
+		transcripts.set(claude, [entry('user', 'hi'), entry('assistant', [{ type: 'text', text: 'done' }], 'end_turn')]);
+		await hub.hook(id, body('UserPromptSubmit', claude, { prompt: 'hi', permission_mode: 'auto' }));
+		await hub.hook(id, body('Stop', claude, { permission_mode: 'auto' }));
+		hub.status(id, JSON.stringify({ model: { id: 'claude-opus-5-5', display_name: 'Opus 5.5' }, effort: { level: 'max' } }));
+		await client.ok('stopSession', { sessionId: id });
+		await schedule(client, id, 'Start on part two');
+
+		const after = await restart('Start on part two');
+		expect(await after.ok('listSessions', {})).toEqual([expect.objectContaining({ state: 'offline', scheduled: [expect.objectContaining({ text: 'Start on part two', sendAt: TEN_PM })] })]);
+		waitUntil(TEN_PM);
+		await stepUntil(() => fake.of('newSession').length === 1, 10_000);
+		expect(fake.of('newSession')[0]?.[3]).toEqual(['claude', `--resume=${claude}`, '--settings', settings, '--model', 'claude-opus-5-5', '--effort', 'max', '--permission-mode', 'auto', '--', 'Start on part two']);
+		// Claude Code can take longer to start at night than you would wait for at the keyboard.
+		await step(50_000);
+		await hub.hook(id, body('SessionStart', claude, { source: 'resume' }));
+		await takes(after, { id, claude }, 'Start on part two', 0);
+		expect(typed()).toEqual([]);
+	});
+
+	test('a message whose time passed while the hub was down goes as soon as the hub is back', async () => {
+		const client = await startHub();
+		const session = await ready(client);
+		await schedule(client, session.id, 'Start on part two');
+		vi.setSystemTime(TEN_PM + 3_600_000);
+		const after = await restart('Start on part two', [`orfoni-${session.id}`]);
+		await untilTyped(1);
+		expect(Date.now()).toBeLessThan(TEN_PM + 3_606_000);
+		await takes(after, session, 'Start on part two', 0);
+	});
+
+	test('a message goes into no dialog that Claude Code has shown since before a hub restart, which Enter would answer with Yes', async () => {
+		const client = await startHub();
+		const session = await ready(client);
+		await hub.hook(session.id, body('UserPromptSubmit', session.claude, { prompt: 'hi' }));
+		void hub.hook(session.id, body('PermissionRequest', session.claude));
+		const scheduledId = await schedule(client, session.id, 'Start on part two');
+		const after = await restart('Start on part two', [`orfoni-${session.id}`]);
+		fake.screens.set(`orfoni-${session.id}`, screen('dialog-opens-on-yes'));
+		waitUntil(TEN_PM);
+		await stepUntil(() => failedNotices(after).length === 1, 10_000);
+		expect(typed()).toEqual([]);
+		expect(waiting(after, session.id)).toMatchObject([{ id: scheduledId, problem: 'Claude Code waits at a dialog in its terminal from before the hub restarted. Answer it there, then send this message.' }]);
+		fake.screens.delete(`orfoni-${session.id}`);
+		await after.ok('changeScheduled', { sessionId: session.id, scheduledId, sendAt: Date.now() });
+		await stepUntil(() => typed().length === 1);
+		await takes(after, session, 'Start on part two', 0);
+	});
+
+	test('a message Claude Code does not confirm within a minute stays with the reason, tells the apps once, and goes again only when you send it', async () => {
+		const client = await startHub();
+		const { id, claude } = await start(client, { title: 'Notes' });
+		await hub.hook(id, body('SessionStart', claude));
+		const scheduledId = await schedule(client, id, 'Start on part two');
+		await untilTyped(1);
+		await step(59_000);
+		expect(waiting(client, id)).toMatchObject([{ problem: null }]);
+		await step(2000);
+		const problem = 'Claude Code did not confirm the message within 60 s';
+		expect(waiting(client, id)).toEqual([{ id: scheduledId, text: 'Start on part two', images: 0, documents: [], sendAt: TEN_PM, problem }]);
+		expect(failedNotices(client)).toEqual([{ type: 'notice', sessionId: id, kind: 'failed', title: 'Notes', body: `orfoni could not send your scheduled message in proj: ${problem}` }]);
+		expect(logs).toEqual([`orfoni-hub: sending a scheduled message to session ${id} failed: ${problem}`]);
+		await vi.advanceTimersByTimeAsync(600_000);
+		expect(typed()).toHaveLength(1);
+		expect(failedNotices(client)).toHaveLength(1);
+
+		await client.ok('changeScheduled', { sessionId: id, scheduledId, sendAt: Date.now() });
+		expect(waiting(client, id)).toMatchObject([{ problem: null }]);
+		await untilRealTime(() => typed().length === 2);
+		await takes(client, { id, claude }, 'Start on part two', 0);
+	});
+
+	test('a problem, and that the apps heard of it, survives a hub restart', async () => {
+		const client = await startHub();
+		const session = await ready(client);
+		fake.typing.error = new AttachError('Claude Code did not attach the images within 30 s');
+		await schedule(client, session.id, 'Start on part two', Date.now());
+		await untilRealTime(() => failedNotices(client).length === 1);
+		const after = await restart('did not attach the images', [`orfoni-${session.id}`]);
+		await vi.advanceTimersByTimeAsync(600_000);
+		expect(typed()).toEqual([]);
+		expect(failedNotices(after)).toEqual([]);
+		expect(await after.ok('listSessions', {})).toEqual([expect.objectContaining({ scheduled: [expect.objectContaining({ problem: 'Claude Code did not attach the images within 30 s' })] })]);
+	});
+
+	test('Send now answers at once and sends without waiting for the next look at the clock', async () => {
+		const client = await startHub();
+		const session = await ready(client);
+		const scheduledId = await schedule(client, session.id, 'Start on part two');
+		const now = Date.now();
+		await client.ok('changeScheduled', { sessionId: session.id, scheduledId, sendAt: now });
+		await untilRealTime(() => typed().length === 1);
+		expect(Date.now()).toBe(now);
+		expect(waiting(client, session.id)).toMatchObject([{ text: 'Start on part two', sendAt: now, problem: null }]);
+		await takes(client, session, 'Start on part two', 0);
+	});
+
+	test('a changed message goes with its new text at its new time, and a deleted one never', async () => {
+		const client = await startHub();
+		const session = await ready(client);
+		const changed = await schedule(client, session.id, 'old words');
+		const deleted = await schedule(client, session.id, 'never mind');
+		await client.ok('changeScheduled', { sessionId: session.id, scheduledId: changed, text: 'new words', sendAt: TEN_PM + 3_600_000 });
+		await client.ok('cancelScheduled', { sessionId: session.id, scheduledId: deleted });
+		expect(waiting(client, session.id)).toMatchObject([{ id: changed, text: 'new words', sendAt: TEN_PM + 3_600_000 }]);
+		await client.ok('changeScheduled', { sessionId: session.id, scheduledId: changed, text: 'newer words' });
+		expect(waiting(client, session.id)).toMatchObject([{ id: changed, text: 'newer words', sendAt: TEN_PM + 3_600_000 }]);
+		waitUntil(TEN_PM + 3_590_000);
+		await step(9000);
+		expect(typed()).toEqual([]);
+		await untilTyped(1, TEN_PM + 3_600_000);
+		expect(typed()).toEqual(['newer words']);
+		await takes(client, session, 'newer words', 0);
+	});
+
+	test('a change that leaves nothing to send, and a message the hub does not have, are refused', async () => {
+		const client = await startHub();
+		const { id } = await ready(client);
+		const scheduledId = await schedule(client, id, 'Start on part two');
+		expect(await client.request('changeScheduled', { sessionId: id, scheduledId, text: '' })).toMatchObject({ ok: false, error: { code: 'bad_message' } });
+		expect(waiting(client, id)).toMatchObject([{ text: 'Start on part two' }]);
+		const unknown = randomUUID() as ScheduledId;
+		expect(await client.request('changeScheduled', { sessionId: id, scheduledId: unknown, text: 'x' })).toMatchObject({ ok: false, error: { code: 'not_found' } });
+		expect(await client.request('cancelScheduled', { sessionId: id, scheduledId: unknown })).toMatchObject({ ok: false, error: { code: 'not_found' } });
+		const pictured = await schedule(client, id, 'look', TEN_PM, { images: [{ type: 'image/png', data: Buffer.from('x').toString('base64') }] });
+		await client.ok('changeScheduled', { sessionId: id, scheduledId: pictured, text: '' });
+		expect(waiting(client, id).find((message) => message.id === pictured)).toMatchObject({ text: '', images: 1 });
+	});
+
+	test('the message being sent right now can be neither changed nor deleted, and another one can', async () => {
+		const client = await startHub();
+		const session = await ready(client);
+		const going = await schedule(client, session.id, 'going');
+		const next = await schedule(client, session.id, 'next', TEN_PM + 3_600_000);
+		await untilTyped(1);
+		expect(await client.request('changeScheduled', { sessionId: session.id, scheduledId: going, text: 'too late' })).toMatchObject({ ok: false, error: { code: 'not_ready' } });
+		expect(await client.request('cancelScheduled', { sessionId: session.id, scheduledId: going })).toMatchObject({ ok: false, error: { code: 'not_ready' } });
+		await client.ok('cancelScheduled', { sessionId: session.id, scheduledId: next });
+		await takes(client, session, 'going', 0);
+		expect(typed()).toEqual(['going']);
+	});
+
+	test('the files of a message outlast the daily cleanup until it goes, and Claude then has a day to read them', async () => {
+		const client = await startHub();
+		const session = await ready(client);
+		const other = await ready(client);
+		const DAY = 24 * 3_600_000;
+		const image = { type: 'image/png' as const, data: Buffer.from('a plan').toString('base64') };
+		const sendAt = Date.now() + 3 * DAY;
+		await schedule(client, session.id, 'What do they say?', sendAt, { images: [image], documents: [{ name: 'Report (final).pdf', data: Buffer.from('%PDF').toString('base64') }] });
+		expect(waiting(client, session.id)).toMatchObject([{ images: 1, documents: ['Report_(final).pdf'] }]);
+		const uploads = join(dir, 'uploads');
+		const held = readdirSync(uploads);
+		const age = (names: string[], at: number) => names.forEach((name) => utimesSync(join(uploads, name), new Date(at), new Date(at)));
+		const clean = async (text: string) => {
+			const count = typed().length;
+			const sent = client.request('send', { sessionId: other.id, text, images: [image] });
+			await untilRealTime(() => typed().length === count + 1);
+			await hub.hook(other.id, body('UserPromptSubmit', other.claude, { prompt: `[Image #1] ${text}` }));
+			expect(await sent).toMatchObject({ ok: true });
+		};
+		age(held, Date.now());
+		const deleted = await schedule(client, session.id, 'never mind', sendAt, { images: [image] });
+		const dropped = readdirSync(uploads).filter((name) => !held.includes(name));
+		age(dropped, Date.now());
+		await client.ok('cancelScheduled', { sessionId: session.id, scheduledId: deleted });
+
+		waitUntil(Date.now() + 2 * DAY);
+		await clean('clean up');
+		expect(readdirSync(uploads)).toEqual(expect.arrayContaining(held));
+		expect(readdirSync(uploads)).not.toContain(dropped[0]);
+
+		waitUntil(sendAt);
+		await stepUntil(() => typed().length === 2, 10_000);
+		const [, text, images] = fake.of('submit')[1] as [string, string, string[]];
+		expect(text).toMatch(/^@\S+\/Report_\(final\)\.pdf What do they say\?$/);
+		expect(readFileSync(images[0]!, 'utf8')).toBe('a plan');
+		await takes(client, session, `[Image #1] ${text}`, 0);
+		waitUntil(Date.now() + DAY - 60_000);
+		await clean('still there');
+		expect(readdirSync(uploads)).toEqual(expect.arrayContaining(held));
+		waitUntil(Date.now() + 120_000);
+		await clean('a day later');
+		for (const name of held) expect(readdirSync(uploads)).not.toContain(name);
+	});
+
+	test('a message due together with a continue after a limit goes instead of it', async () => {
+		const client = await startHub();
+		const session = await ready(client);
+		const reset = TEN_PM - 60_000;
+		const path = join(dir, 'transcripts', `${session.claude}.jsonl`);
+		mkdirSync(join(dir, 'transcripts'), { recursive: true });
+		writeFileSync(path, `${JSON.stringify({ type: 'assistant', error: 'rate_limit', quotaLimits: { resetsAt: reset / 1000 } })}\n`);
+		await hub.hook(session.id, body('UserPromptSubmit', session.claude, { prompt: 'hi' }));
+		await hub.hook(session.id, body('StopFailure-docs-example', session.claude, { transcript_path: path }));
+		await untilRealTime(() => client.session(session.id)?.limit?.continuesAt === TEN_PM);
+		await schedule(client, session.id, 'Start on part two');
+		await untilTyped(1);
+		await takes(client, session, 'Start on part two', 0);
+		await hub.hook(session.id, body('Stop', session.claude));
+		await vi.advanceTimersByTimeAsync(600_000);
+		expect(typed()).toEqual(['Start on part two']);
+		expect(client.session(session.id)?.limit).toBeNull();
+	});
+
+	test('a session can start with its first message for later, which Claude Code starts without', async () => {
+		const client = await startHub();
+		const { id, claude, settings, started } = await start(client, { model: 'opus', scheduled: { text: 'Build the whole thing', sendAt: TEN_PM } });
+		expect(started.session.scheduled).toEqual([{ id: expect.stringMatching(UUID), text: 'Build the whole thing', images: 0, documents: [], sendAt: TEN_PM, problem: null }]);
+		expect(fake.of('newSession')[0]?.[3]).toEqual(['claude', `--session-id=${claude}`, '--settings', settings, '--model', 'opus']);
+		await hub.hook(id, body('SessionStart', claude));
+		await untilTyped(1);
+		expect(typed()).toEqual(['Build the whole thing']);
+		await takes(client, { id, claude }, 'Build the whole thing', 0);
+		expect(client.session(id)?.firstPrompt).toBe('Build the whole thing');
+	});
+
+	test('/clear and Stop keep a message for later, and removing the session drops it', async () => {
+		const client = await startHub();
+		const cleared = await ready(client);
+		const removed = await ready(client);
+		await schedule(client, cleared.id, 'after the clear');
+		await schedule(client, removed.id, 'never');
+		await hub.hook(cleared.id, body('SessionStart', randomUUID(), { source: 'clear' }));
+		await client.ok('stopSession', { sessionId: cleared.id });
+		await client.ok('removeSession', { sessionId: removed.id });
+		expect(client.session(cleared.id)).toMatchObject({ state: 'offline', scheduled: [{ text: 'after the clear' }] });
+		waitUntil(TEN_PM);
+		await stepUntil(() => fake.of('newSession').length === 3, 10_000);
+		await step(70_000);
+		expect(fake.of('newSession')).toHaveLength(3);
+		expect((fake.of('newSession')[2]?.[3] as string[]).at(-1)).toBe('after the clear');
+		expect(typed()).toEqual([]);
+	});
+});
+
 describe('restart', () => {
 	test('known sessions come back working when their tmux session runs and offline when it does not', async () => {
 		const client = await startHub();
@@ -3346,8 +3698,8 @@ describe('restart', () => {
 
 		const after = await startHub(fakeTmux([`orfoni-${a.id}`]));
 		expect(await after.ok('listSessions', {})).toEqual([
-			{ id: a.id, projectDir: PROJECT, title: null, firstPrompt: null, claudeSessionId: a.claude, state: 'working', stateSince: T0 + 60_000, lastActiveAt: T0, summary: null, tasks: null, memory: null, model: null, effort: null, taskList: null, activity: null, permissionMode: null, context: null, turnFrom: null, push: null, limit: null, apiError: null, modelSwitch: null },
-			{ id: b.id, projectDir: PROJECT, title: null, firstPrompt: null, claudeSessionId: b.claude, state: 'offline', stateSince: T0 + 60_000, lastActiveAt: T0, summary: null, tasks: null, memory: null, model: null, effort: null, taskList: null, activity: null, permissionMode: null, context: null, turnFrom: null, push: null, limit: null, apiError: null, modelSwitch: null },
+			{ id: a.id, projectDir: PROJECT, title: null, firstPrompt: null, claudeSessionId: a.claude, state: 'working', stateSince: T0 + 60_000, lastActiveAt: T0, summary: null, tasks: null, memory: null, model: null, effort: null, taskList: null, activity: null, permissionMode: null, context: null, turnFrom: null, push: null, limit: null, apiError: null, modelSwitch: null, scheduled: [] },
+			{ id: b.id, projectDir: PROJECT, title: null, firstPrompt: null, claudeSessionId: b.claude, state: 'offline', stateSince: T0 + 60_000, lastActiveAt: T0, summary: null, tasks: null, memory: null, model: null, effort: null, taskList: null, activity: null, permissionMode: null, context: null, turnFrom: null, push: null, limit: null, apiError: null, modelSwitch: null, scheduled: [] },
 		]);
 	});
 
