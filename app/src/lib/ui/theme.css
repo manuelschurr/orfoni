@@ -249,6 +249,21 @@ textarea {
 	margin-top: 0.3rem;
 }
 
+/* A checkbox with its label, close to the hint below it. */
+.check {
+	display: flex;
+	align-items: center;
+	gap: 0.6rem;
+	margin-bottom: -0.6rem;
+	font-size: 0.875rem;
+	font-weight: 500;
+}
+
+.check input {
+	width: 1.1rem;
+	height: 1.1rem;
+}
+
 .error {
 	margin: 0.4rem 0 0;
 	color: var(--danger);

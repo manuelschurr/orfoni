@@ -1,11 +1,13 @@
 <script lang="ts">
-	import type { Effort, PermissionMode, ProjectDir } from '@orfoni/protocol';
+	import type { Effort, PermissionMode, ProjectDir, SessionId } from '@orfoni/protocol';
 	import type { HubClient, Result } from '../hub-client.svelte';
 	import { lastEffort, rememberStart } from '../last-start';
+	import { fromField, nextSendTime, rememberSendTime, sendTimeProblem, toField } from '../send-time';
 	import FolderField from './FolderField.svelte';
 	import { folderName, titleFrom } from './format';
 	import ModelEffortFields from './ModelEffortFields.svelte';
 	import PermissionModeField from './PermissionModeField.svelte';
+	import SendTimeField from './SendTimeField.svelte';
 
 	let {
 		client,
@@ -17,6 +19,8 @@
 	let dirs = $state<ProjectDir[]>([]);
 	let folder = $state('');
 	let prompt = $state('');
+	let later = $state(false);
+	let time = $state('');
 	let model = $state('');
 	let effort = $state<Effort>(lastEffort());
 	let permissionMode = $state<PermissionMode>('auto');
@@ -50,23 +54,37 @@
 		onearlier?.(projectDir);
 	}
 
+	// A hub from before scheduled messages starts the session and drops the message, so it goes into the message box of the new session.
+	function keepForLater(sessionId: SessionId, message: string): void {
+		client.drafts.setText(sessionId, message);
+		client.problem = 'The hub on the VPS is older than this app and cannot schedule messages, so your first message waits in the message box of the new session. Run hub/scripts/install.sh there to update it.';
+	}
+
 	async function start(event: SubmitEvent): Promise<void> {
 		event.preventDefault();
 		const projectDir = chosenFolder();
 		if (projectDir === null) return;
+		const message = prompt.trim();
+		const sendAt = later ? fromField(time) : null;
+		error = !later ? null : message === '' ? 'Write the first message, which the session gets at that time.' : sendTimeProblem(sendAt, Date.now());
+		if (error !== null) return;
 		busy = true;
-		error = null;
 		try {
 			const started = await client.startSession({
 				projectDir,
-				prompt: prompt.trim() || undefined,
+				...(sendAt === null ? { prompt: message || undefined } : { scheduled: { text: message, sendAt } }),
 				title: titleFrom(prompt),
 				model,
 				effort,
 				permissionMode,
 			});
 			rememberStart(model, effort);
+			if (sendAt !== null) {
+				rememberSendTime(sendAt);
+				if (started.session.scheduled.length === 0) keepForLater(started.session.id, message);
+			}
 			prompt = '';
+			later = false;
 			open = false;
 			onstarted(started);
 		} catch (e) {
@@ -98,6 +116,14 @@
 			<span>First message</span>
 			<textarea class="field" rows="4" bind:value={prompt} placeholder="What should Claude do?"></textarea>
 		</label>
+		<label class="check">
+			<input type="checkbox" bind:checked={later} onchange={() => (time = toField(nextSendTime(Date.now())))} aria-describedby={later ? 'new-session-later-hint' : undefined} />
+			<span>Send the first message later</span>
+		</label>
+		{#if later}
+			<span id="new-session-later-hint" class="hint">The session starts now and gets the message at that time, also while no app is open.</span>
+			<SendTimeField bind:value={time} />
+		{/if}
 		<ModelEffortFields bind:model bind:effort models={client.models} />
 		<PermissionModeField bind:value={permissionMode} />
 		{#if error}<p class="error" role="alert">{error}</p>{/if}
@@ -157,6 +183,10 @@
 	}
 
 	:global(.narrow) .earlier {
+		min-height: 2.5rem;
+	}
+
+	:global(.narrow) .check {
 		min-height: 2.5rem;
 	}
 

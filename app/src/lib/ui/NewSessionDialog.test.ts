@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, within } from '@testing-library/svelte';
 import { beforeEach, expect, test, vi } from 'vitest';
-import { claudeModels, connectedClient, stubDialogs, summary } from '../testing';
+import { toField } from '../send-time';
+import { claudeModels, connectedClient, scheduledMessage, stubDialogs, summary } from '../testing';
 import NewSessionDialog from './NewSessionDialog.svelte';
 
 stubDialogs();
@@ -174,4 +175,72 @@ test('a folder typed in full, or one nothing matches, shows no list', async () =
 	await fireEvent.input(field, { target: { value: '/srv/elsewhere' } });
 	expect(options()).toEqual([]);
 	expect(field.getAttribute('aria-expanded')).toBe('false');
+});
+
+const later = () => screen.getByRole('checkbox', { name: 'Send the first message later' }) as HTMLInputElement;
+const message = () => screen.getByLabelText('First message') as HTMLTextAreaElement;
+const start = () => fireEvent.click(screen.getByRole('button', { name: 'Start session' }));
+
+test('a first message for later goes to the hub with its time, starts no turn, and the next one starts from the time of day used', async () => {
+	const { client, transport } = await connectedClient([]);
+	const onstarted = vi.fn();
+	const { unmount } = render(NewSessionDialog, { client, open: true, onstarted });
+	expect(screen.queryByLabelText('Send at')).toBeNull();
+	await fireEvent.input(screen.getByLabelText('Folder', { exact: true }), { target: { value: '/root/projects/alpha' } });
+	await fireEvent.input(message(), { target: { value: 'Start on part two' } });
+	await fireEvent.click(later());
+	expect((screen.getByLabelText('Send at') as HTMLInputElement).value).toMatch(/T22:00$/);
+	expect(screen.getByText(/^The session starts now and gets the message at that time/)).toBeTruthy();
+	// A whole minute, which is what the field holds.
+	const sendAt = Date.now() - (Date.now() % 60_000) + 3600_000;
+	await fireEvent.input(screen.getByLabelText('Send at'), { target: { value: toField(sendAt) } });
+	await start();
+	const [request] = transport.requests('startSession');
+	expect(request).toMatchObject({ projectDir: '/root/projects/alpha', title: 'Start on part two', scheduled: { text: 'Start on part two', sendAt } });
+	expect(request!.prompt).toBeUndefined();
+	transport.respond('startSession', { session: summary('s1', 'idle', { scheduled: [scheduledMessage({ sendAt })] }), needsTrust: false });
+	await vi.waitFor(() => expect(onstarted).toHaveBeenCalled());
+	expect(client.problem).toBeNull();
+	expect(client.drafts.get(summary('s1').id).text).toBe('');
+	unmount();
+
+	render(NewSessionDialog, { client, open: true, onstarted });
+	expect(later().checked).toBe(false);
+	await fireEvent.click(later());
+	expect((screen.getByLabelText('Send at') as HTMLInputElement).value.slice(-5)).toBe(toField(sendAt).slice(-5));
+});
+
+test('a first message for later needs its text and a time still to come, and starts no session without them', async () => {
+	const { client, transport } = await connectedClient([]);
+	render(NewSessionDialog, { client, open: true, onstarted: () => {} });
+	await fireEvent.input(screen.getByLabelText('Folder', { exact: true }), { target: { value: '/root/projects/alpha' } });
+	await fireEvent.click(later());
+	await start();
+	expect(screen.getByRole('alert').textContent).toBe('Write the first message, which the session gets at that time.');
+	await fireEvent.input(message(), { target: { value: 'Start on part two' } });
+	await fireEvent.input(screen.getByLabelText('Send at'), { target: { value: '2020-01-01T22:00' } });
+	await start();
+	expect(screen.getByRole('alert').textContent).toBe('That time has passed. Pick a later one.');
+	expect(transport.requests('startSession')).toEqual([]);
+	// Without the checkbox the same message goes at once.
+	await fireEvent.click(later());
+	await start();
+	const [request] = transport.requests('startSession');
+	expect(request).toMatchObject({ prompt: 'Start on part two' });
+	expect(request!.scheduled).toBeUndefined();
+});
+
+test('a hub that schedules no messages leaves the first message in the message box of the new session and the app says so', async () => {
+	const { client, transport } = await connectedClient([]);
+	const onstarted = vi.fn();
+	render(NewSessionDialog, { client, open: true, onstarted });
+	await fireEvent.input(screen.getByLabelText('Folder', { exact: true }), { target: { value: '/root/projects/alpha' } });
+	await fireEvent.input(message(), { target: { value: 'Start on part two' } });
+	await fireEvent.click(later());
+	await start();
+	const { scheduled, ...older } = summary('s1');
+	transport.respond('startSession', { session: older, needsTrust: false });
+	await vi.waitFor(() => expect(onstarted).toHaveBeenCalled());
+	expect(client.drafts.get(summary('s1').id).text).toBe('Start on part two');
+	expect(client.problem).toContain('cannot schedule messages, so your first message waits in the message box of the new session');
 });

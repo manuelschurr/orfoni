@@ -199,20 +199,6 @@
 		font-weight: 600;
 	}
 
-	.check {
-		display: flex;
-		align-items: center;
-		gap: 0.6rem;
-		margin-bottom: -0.6rem;
-		font-size: 0.875rem;
-		font-weight: 500;
-	}
-
-	.check input {
-		width: 1.1rem;
-		height: 1.1rem;
-	}
-
 	/* The file input stays focusable for the keyboard inside the label that looks like a button. */
 	.picker {
 		position: relative;

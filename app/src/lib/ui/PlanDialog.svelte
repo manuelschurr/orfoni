@@ -95,20 +95,6 @@
 		font-size: 0.9375rem;
 	}
 
-	.check {
-		display: flex;
-		align-items: center;
-		gap: 0.6rem;
-		margin-bottom: -0.6rem;
-		font-size: 0.875rem;
-		font-weight: 500;
-	}
-
-	.check input {
-		width: 1.1rem;
-		height: 1.1rem;
-	}
-
 	.time .field {
 		width: 8rem;
 	}
