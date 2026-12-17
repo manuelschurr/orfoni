@@ -35,17 +35,14 @@ test('a session without scheduled messages shows none, and one with some shows e
 	expect(within(items()[1]!).getByText('Not sent: Claude Code did not start within 60 s')).toBeTruthy();
 });
 
-test('Send now asks the hub to send the message at this moment, and one whose time has come offers no Send now', async () => {
-	const before = Date.now();
+test('Send now leaves the moment to the clock of the hub, and one whose time has come offers no Send now', async () => {
 	const { transport, update } = await shown([scheduledMessage()]);
 	await press(items()[0], 'Send now');
 	const [request] = transport.requests('changeScheduled');
-	expect(request).toMatchObject({ sessionId: 'a1', scheduledId: scheduledMessage().id });
-	expect(request!.sendAt).toBeGreaterThanOrEqual(before);
-	expect(request!.sendAt).toBeLessThanOrEqual(Date.now());
+	expect(request).toMatchObject({ sessionId: 'a1', scheduledId: scheduledMessage().id, sendAt: 0 });
 	expect(request!.text).toBeUndefined();
 	transport.respond('changeScheduled', {});
-	await update([scheduledMessage({ sendAt: before })]);
+	await update([scheduledMessage({ sendAt: Date.now() })]);
 	expect(within(items()[0]!).getByText('Sending')).toBeTruthy();
 	expect(within(items()[0]!).queryByRole('button', { name: 'Send now' })).toBeNull();
 });

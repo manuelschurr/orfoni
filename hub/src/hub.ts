@@ -1021,7 +1021,8 @@ export class Hub {
 		const message = this.scheduled(session, scheduledId);
 		const { text = message.text, sendAt = message.sendAt } = change;
 		if (!hasContent({ text, ...message.uploads })) throw new HubError('bad_message', EMPTY_MESSAGE);
-		this.apply(session, { kind: 'scheduled_changed', id: scheduledId, text, sendAt, at: Date.now() });
+		const now = Date.now();
+		this.apply(session, { kind: 'scheduled_changed', id: scheduledId, text, sendAt: Math.max(sendAt, now), at: now });
 		void this.sendDue();
 	}
 

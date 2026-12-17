@@ -9,11 +9,10 @@
 	let editing = $state.raw<ScheduledMessage | null>(null);
 	let busy = $state<ScheduledMessage['id'] | null>(null);
 	let failure = $state<{ id: ScheduledMessage['id']; reason: string } | null>(null);
-	const some = $derived(session.scheduled.length > 0);
 
-	// Says Sending on the second the time comes.
+	// Says Sending on the second the time comes, and at once when a change from the hub brings it.
 	$effect(() => {
-		if (!some) return;
+		if (session.scheduled.length === 0) return;
 		now = Date.now();
 		const timer = setInterval(() => (now = Date.now()), 1000);
 		return () => clearInterval(timer);
@@ -32,7 +31,7 @@
 	}
 </script>
 
-{#if some}
+{#if session.scheduled.length > 0}
 	<!-- The list scrolls once it is taller than its share of the window, and a scrolling region needs focus so the keyboard can scroll it. -->
 	<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
 	<section class="scheduled" aria-label="Scheduled messages" tabindex="0">
@@ -49,7 +48,7 @@
 					<div class="actions">
 						<!-- One whose time has come is on its way, or waits for your answer, which sending it now would not change. -->
 						{#if message.problem !== null || message.sendAt > now}
-							<button class="btn" disabled={busy === message.id} onclick={() => act(message, () => client.changeScheduled(session.id, message.id, { sendAt: Date.now() }))}>Send now</button>
+							<button class="btn" disabled={busy === message.id} onclick={() => act(message, () => client.changeScheduled(session.id, message.id, { sendAt: 0 }))}>Send now</button>
 						{/if}
 						<button class="btn" disabled={busy === message.id} onclick={() => (editing = message)}>Edit</button>
 						<button class="btn btn-danger" disabled={busy === message.id} onclick={() => act(message, () => client.cancelScheduled(session.id, message.id))}>Delete</button>

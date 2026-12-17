@@ -3517,8 +3517,8 @@ describe('scheduled messages', () => {
 		expect(typed()).toHaveLength(1);
 		expect(failedNotices(client)).toHaveLength(1);
 
-		await client.ok('changeScheduled', { sessionId: id, scheduledId, sendAt: Date.now() });
-		expect(waiting(client, id)).toMatchObject([{ problem: null }]);
+		await client.ok('changeScheduled', { sessionId: id, scheduledId, sendAt: 0 });
+		expect(waiting(client, id)).toMatchObject([{ problem: null, sendAt: Date.now() }]);
 		await untilRealTime(() => typed().length === 2);
 		await takes(client, { id, claude }, 'Start on part two', 0);
 	});

@@ -396,7 +396,7 @@ export const ClientRequest = z.discriminatedUnion('method', [
 	z.object({ id, method: z.literal('send'), sessionId: SessionId, ...content }).refine(hasContent, { message: EMPTY_MESSAGE }),
 	// A hub before these three answers bad_message.
 	z.object({ id, method: z.literal('scheduleMessage'), sessionId: SessionId, ...content, sendAt: SendAt }).refine(hasContent, { message: EMPTY_MESSAGE }),
-	// Changes what it names and leaves the rest as it is. A time that has come sends the message now.
+	// Changes what it names and leaves the rest as it is. A time that has come sends the message now, and 0 does so whatever the clock of the device says.
 	z.object({ id, method: z.literal('changeScheduled'), sessionId: SessionId, scheduledId: ScheduledId, text: z.string().optional(), sendAt: SendAt.optional() }),
 	z.object({ id, method: z.literal('cancelScheduled'), sessionId: SessionId, scheduledId: ScheduledId }),
 	z.object({ id, method: z.literal('decide'), requestId: RequestId, decision: Decision }),
