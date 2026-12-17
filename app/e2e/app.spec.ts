@@ -10,6 +10,7 @@ import { BRIDGE, Hub, newProjectDir, TOKEN } from './hub';
 import { OutsideSession } from './outside';
 import { onePagePdf } from '../../hub/test/e2e/client';
 import { acceptTrustPrompt, Screen, sleep } from './terminal';
+import { toField } from '../src/lib/send-time';
 
 const REPLY_MS = 120_000;
 const APP = `/?${new URLSearchParams({ transport: 'ws', token: TOKEN })}`;
@@ -160,6 +161,57 @@ test('start a session and see the reply as a bubble', async ({ page }) => {
 	await expect(you(page)).toHaveText('Reply with exactly: pong 7d3', { timeout: REPLY_MS });
 	await expect(claude(page)).toContainText('pong 7d3', { timeout: REPLY_MS });
 	await expect(page.locator('[data-session][aria-current="true"]')).toContainText('Reply with exactly: pong 7d3');
+});
+
+test('a first message for later waits above the message box and goes at its time, and the next one can be scheduled, changed and deleted', async ({ page }) => {
+	// The field holds whole minutes, so the message goes one to two minutes from now.
+	const minute = 60_000;
+	const sendAt = (Math.ceil(Date.now() / minute) + 1) * minute;
+	test.setTimeout(2 * minute + 3 * REPLY_MS);
+	await page.goto(APP);
+	await expect(page.getByRole('status').getByText('Connected', { exact: true })).toBeVisible();
+	await page.getByRole('navigation').getByRole('button', { name: 'New session' }).click();
+	const dialog = page.getByRole('dialog', { name: 'New session' });
+	await dialog.getByLabel('Folder', { exact: true }).fill(newProjectDir());
+	await dialog.getByRole('textbox', { name: 'First message' }).fill('Reply with exactly: later 4c1');
+	await dialog.getByRole('checkbox', { name: 'Send the first message later' }).check();
+	await dialog.getByLabel('Send at').fill(toField(sendAt));
+	await dialog.getByLabel('Model').selectOption('haiku');
+	await dialog.getByRole('button', { name: 'Start session' }).click();
+	await expect(dialog).toBeHidden();
+	const row = page.locator('[data-session][aria-current="true"]');
+	await acceptTrustPrompt((await row.getAttribute('data-session')) ?? '');
+
+	const scheduled = page.getByRole('region', { name: 'Scheduled messages' }).getByRole('listitem');
+	await expect(scheduled).toContainText('Reply with exactly: later 4c1');
+	await expect(scheduled).toContainText(/Sends at \d\d:\d\d/);
+	await expect(row).toContainText(/sends \d\d:\d\d/);
+	await expect(you(page)).toHaveCount(0);
+	await snap(page, 'scheduled.png');
+	await expect(you(page)).toHaveText('Reply with exactly: later 4c1', { timeout: 2 * minute + REPLY_MS });
+	expect(Date.now()).toBeGreaterThanOrEqual(sendAt);
+	await expect(claude(page)).toContainText('later 4c1', { timeout: REPLY_MS });
+	await expect(scheduled).toHaveCount(0);
+
+	const box = page.getByRole('textbox', { name: 'Message' });
+	await box.fill('Reply with exactly: never 9e2');
+	await page.getByRole('button', { name: 'Send later' }).click();
+	const later = page.getByRole('dialog', { name: 'Send later' });
+	await later.getByLabel('Send at').fill(toField(Date.now() + 48 * 60 * minute));
+	await later.getByRole('button', { name: 'Schedule' }).click();
+	await expect(later).toBeHidden();
+	await expect(box).toHaveValue('');
+	await expect(scheduled).toContainText('Reply with exactly: never 9e2');
+
+	await scheduled.getByRole('button', { name: 'Edit' }).click();
+	const edit = page.getByRole('dialog', { name: 'Edit scheduled message' });
+	await edit.getByRole('textbox', { name: 'Message' }).fill('Reply with exactly: never 5b7');
+	await edit.getByRole('button', { name: 'Save' }).click();
+	await expect(edit).toBeHidden();
+	await expect(scheduled).toContainText('Reply with exactly: never 5b7');
+	await scheduled.getByRole('button', { name: 'Delete' }).click();
+	await expect(scheduled).toHaveCount(0);
+	await expect(you(page)).toHaveCount(1);
 });
 
 test('allow an approval from its card', async ({ page }) => {
