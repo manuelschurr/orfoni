@@ -1,4 +1,4 @@
-import { Effort, modelName, modelNames, PermissionMode, plainModel, withUploadNames, type ChatItem, type ClaudeModel, type OtherSession, type PastConversation, type SessionStateKind, type SessionSummary, type WindowStart } from '@orfoni/protocol';
+import { Effort, modelName, modelNames, PermissionMode, plainModel, withUploadNames, type ChatItem, type ClaudeModel, type OtherSession, type PastConversation, type ScheduledMessage, type SessionStateKind, type SessionSummary, type WindowStart } from '@orfoni/protocol';
 import type { SavedFile } from '../device-files';
 import type { Transfer } from '../files.svelte';
 
@@ -78,15 +78,18 @@ export function sessionState(session: SessionSummary): string {
 
 const clock = new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
 const dayAndClock = new Intl.DateTimeFormat(undefined, { weekday: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+const dateAndClock = new Intl.DateTimeFormat(undefined, { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+const DAY_MS = 24 * 3_600_000;
 
-// A time within a day of now by its clock alone, as 13:40, and one further off with its weekday, as Thu 12:00.
+// A time within a day of now by its clock alone, as 13:40, one further off with its weekday, as Thu 12:00, and one past six days with its date too, since the weekday alone could then mean this week.
 export function shortTime(time: number, now: number): string {
-	return Math.abs(time - now) < 24 * 3_600_000 ? clock.format(time) : dayAndClock.format(time);
+	const away = Math.abs(time - now);
+	return (away < DAY_MS ? clock : away < 6 * DAY_MS ? dayAndClock : dateAndClock).format(time);
 }
 
 // The same within a sentence, as in "resets at 13:40" and "resets Thu 12:00".
 export function atTime(time: number, now: number): string {
-	return Math.abs(time - now) < 24 * 3_600_000 ? `at ${clock.format(time)}` : dayAndClock.format(time);
+	return Math.abs(time - now) < DAY_MS ? `at ${shortTime(time, now)}` : shortTime(time, now);
 }
 
 // What a session that ran into a plan limit waits for: the reset, and the continue orfoni sends after it. Null while the hub does not know when the limit resets.
@@ -109,6 +112,26 @@ export function modelSwitchNote(modelSwitch: SessionSummary['modelSwitch']): str
 // When orfoni sends continue to a session, after a plan limit or an API error, or null when it sends none.
 export function continuesAt(session: SessionSummary): number | null {
 	return session.limit?.continuesAt ?? session.apiError?.continuesAt ?? null;
+}
+
+// Where a scheduled message stands. The hub holds one whose time has come while the session waits for an answer.
+export function scheduledNote({ sendAt, problem }: ScheduledMessage, state: SessionStateKind, now: number): string {
+	if (problem !== null) return `Not sent: ${problem}`;
+	if (sendAt > now) return `Sends ${atTime(sendAt, now)}`;
+	return needsYou(state) ? 'Waits for your answer to the request above' : 'Sending';
+}
+
+// What a scheduled message carries besides its text, as in "2 images, notes.md", or null when that is nothing.
+export function scheduledFiles({ images, documents }: ScheduledMessage): string | null {
+	const pictures = images === 0 ? [] : [images === 1 ? '1 image' : `${images} images`];
+	return [...pictures, ...documents].join(', ') || null;
+}
+
+// What the list says about a session's scheduled messages: when the next one goes, or that one did not.
+export function scheduledChip({ scheduled }: SessionSummary, now: number): string | null {
+	const [next] = scheduled;
+	if (next === undefined) return null;
+	return scheduled.some((message) => message.problem !== null) ? 'not sent' : `sends ${shortTime(next.sendAt, now)}`;
 }
 
 // A time of day in minutes after midnight as a time field holds it, 05:30, and back, or null for what is no time of day.

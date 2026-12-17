@@ -2,8 +2,11 @@ import type { SlashCommand } from '@orfoni/protocol';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { tick } from 'svelte';
 import { beforeEach, expect, test } from 'vitest';
-import { connectedClient, spoken, summary } from '../testing';
+import { toField } from '../send-time';
+import { connectedClient, spoken, stubDialogs, summary } from '../testing';
 import Composer from './Composer.svelte';
+
+stubDialogs();
 
 beforeEach(() => localStorage.clear());
 
@@ -469,4 +472,66 @@ test('attachments are back when the session opens again, until the app closes', 
 	const restarted = await connectedClient([summary('a1')]);
 	render(Composer, { client: restarted.client, sessionId: summary('a1').id });
 	expect(shown()).toEqual([]);
+});
+
+const later = () => screen.getByRole('button', { name: 'Send later' }) as HTMLButtonElement;
+const timeField = () => screen.getByLabelText('Send at') as HTMLInputElement;
+// A whole minute, which is what the field holds.
+const inAnHour = () => Date.now() - (Date.now() % 60_000) + 3600_000;
+
+test('Send later schedules the text and the attachments and empties the box, and the next time starts from the time of day used', async () => {
+	const { client, transport } = await connectedClient([summary('a1')]);
+	render(Composer, { client, sessionId: summary('a1').id });
+	expect(later().disabled).toBe(true);
+	await fireEvent.input(box(), { target: { value: 'Start on part two' } });
+	await fireEvent.paste(box(), { clipboardData: { files: [image('plan.png'), pdf('report.pdf')], types: ['Files'] } });
+	await screen.findByText('report.pdf');
+	await fireEvent.click(later());
+	expect(timeField().value).toMatch(/T22:00$/);
+	const sendAt = inAnHour();
+	await fireEvent.input(timeField(), { target: { value: toField(sendAt) } });
+	await fireEvent.click(screen.getByRole('button', { name: 'Schedule' }));
+	expect(transport.requests('scheduleMessage')).toMatchObject([
+		{ sessionId: 'a1', text: 'Start on part two', sendAt, images: [{ type: 'image/png', data: btoa('plan.png') }], documents: [{ name: 'report.pdf', data: btoa('report.pdf') }] },
+	]);
+	expect(transport.requests('send')).toEqual([]);
+	transport.respond('scheduleMessage', {});
+	await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+	expect(box().value).toBe('');
+	expect(screen.queryByText('report.pdf')).toBeNull();
+	await waitFor(() => expect(document.activeElement).toBe(box()));
+
+	await fireEvent.input(box(), { target: { value: 'and part three' } });
+	await fireEvent.click(later());
+	expect(timeField().value.slice(-5)).toBe(toField(sendAt).slice(-5));
+});
+
+test('a message can be scheduled while the session waits for an answer', async () => {
+	const { client, transport } = await connectedClient([summary('a1', 'needs_approval')]);
+	render(Composer, { client, sessionId: summary('a1').id });
+	await fireEvent.input(box(), { target: { value: 'and then this' } });
+	await fireEvent.click(later());
+	await fireEvent.click(screen.getByRole('button', { name: 'Schedule' }));
+	expect(transport.requests('scheduleMessage')).toMatchObject([{ text: 'and then this' }]);
+});
+
+test('a time that has passed is refused in the dialog, and what the hub refuses stays in the box with the reason in the dialog', async () => {
+	const { client, transport } = await connectedClient([summary('a1')]);
+	render(Composer, { client, sessionId: summary('a1').id });
+	await fireEvent.input(box(), { target: { value: 'Start on part two' } });
+	await fireEvent.click(later());
+	const suggested = timeField().value;
+	await fireEvent.input(timeField(), { target: { value: '2020-01-01T22:00' } });
+	await fireEvent.click(screen.getByRole('button', { name: 'Schedule' }));
+	expect(screen.getByRole('alert').textContent).toBe('That time has passed. Pick a later one.');
+	expect(transport.requests('scheduleMessage')).toEqual([]);
+
+	await fireEvent.input(timeField(), { target: { value: suggested } });
+	await fireEvent.click(screen.getByRole('button', { name: 'Schedule' }));
+	transport.fail('scheduleMessage', 'bad_message', 'Invalid discriminator value');
+	expect(await screen.findByText('The hub on the VPS is older than this app and cannot schedule messages. Run hub/scripts/install.sh there to update it.')).toBeTruthy();
+	expect(box().value).toBe('Start on part two');
+	await fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+	expect(screen.queryByRole('dialog')).toBeNull();
+	expect(box().value).toBe('Start on part two');
 });

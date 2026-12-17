@@ -24,6 +24,7 @@ import {
 	type MessageImage,
 	type RequestId,
 	type RequestOutcome,
+	type ScheduledId,
 	type SessionId,
 	type SessionRef,
 } from '@orfoni/protocol';
@@ -83,6 +84,12 @@ export class HubRequestError extends Error {
 	}
 }
 
+// Why the hub did not schedule a message, or change one. A hub from before scheduled messages refuses the request as a message it does not know.
+export function scheduleFailure(error: unknown): string {
+	if (error instanceof HubRequestError && error.code === 'bad_message') return 'The hub on the VPS is older than this app and cannot schedule messages. Run hub/scripts/install.sh there to update it.';
+	return (error as Error).message;
+}
+
 export interface Project {
 	dir: string;
 	sessions: SessionSummary[];
@@ -97,9 +104,9 @@ export function lastActive(session: SessionSummary): number {
 // How long after a message last passed an idle or ended session stays in view, before the list folds it under its folder's older sessions.
 export const RECENT_MS = 48 * 3600_000;
 
-// A session that works, waits on you, has an unread reply, or failed stays in view however long ago a message passed.
+// A session that works, waits on you, has an unread reply, failed, or has a message scheduled stays in view however long ago a message passed.
 export function isRecent(session: SessionSummary, now: number): boolean {
-	return (session.state !== 'idle' && session.state !== 'offline') || now - lastActive(session) < RECENT_MS;
+	return (session.state !== 'idle' && session.state !== 'offline') || session.scheduled.length > 0 || now - lastActive(session) < RECENT_MS;
 }
 
 // Only orfoni's own sessions place a folder, so folders that hold nothing but sessions outside orfoni come last.
@@ -281,6 +288,18 @@ export class HubClient {
 		const state = this.sessions.get(sessionId)?.state;
 		if (state === 'needs_approval' || state === 'needs_answer') throw new HubRequestError('not_ready', 'The session waits for an answer to a request.');
 		await this.request('send', { sessionId, text, images, documents });
+	}
+
+	async schedule(sessionId: SessionId, sendAt: number, text: string, images: MessageImage[] = [], documents: MessageDocument[] = []): Promise<void> {
+		await this.request('scheduleMessage', { sessionId, text, images, documents, sendAt });
+	}
+
+	async changeScheduled(sessionId: SessionId, scheduledId: ScheduledId, change: { text?: string; sendAt?: number }): Promise<void> {
+		await this.request('changeScheduled', { sessionId, scheduledId, ...change });
+	}
+
+	async cancelScheduled(sessionId: SessionId, scheduledId: ScheduledId): Promise<void> {
+		await this.request('cancelScheduled', { sessionId, scheduledId });
 	}
 
 	// /model and /effort typed into Claude Code also become the defaults of every new session, so the hub restarts this one session on the flags instead.

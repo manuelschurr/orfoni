@@ -28,6 +28,7 @@
 	import NewSessionDialog from './lib/ui/NewSessionDialog.svelte';
 	import OtherSessionView from './lib/ui/OtherSessionView.svelte';
 	import PassphraseDialog from './lib/ui/PassphraseDialog.svelte';
+	import ScheduledMessages from './lib/ui/ScheduledMessages.svelte';
 	import SessionHeader from './lib/ui/SessionHeader.svelte';
 	import TaskSheet from './lib/ui/TaskSheet.svelte';
 	import TaskSidebar from './lib/ui/TaskSidebar.svelte';
@@ -259,6 +260,7 @@
 									{/if}
 								{/snippet}
 							</ChatView>
+							<ScheduledMessages {client} {session} />
 							<Composer {client} sessionId={session.id} touch={touch.current} />
 						</div>
 						{#if session.taskList?.length && narrow.current}

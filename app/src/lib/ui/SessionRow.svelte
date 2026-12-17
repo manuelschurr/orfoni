@@ -1,7 +1,7 @@
 <script lang="ts">
 	import type { SessionSummary } from '@orfoni/protocol';
 	import { lastActive } from '../hub-client.svelte';
-	import { continuesAt, oomKills, relativeTime, rowMemory, sessionState, shortTime, tasksDone } from './format';
+	import { continuesAt, oomKills, relativeTime, rowMemory, scheduledChip, sessionState, shortTime, tasksDone } from './format';
 
 	let { session, title, selected, now, onselect, onmenu }: { session: SessionSummary; title: string; selected: boolean; now: number; onselect: () => void; onmenu?: (x: number, y: number) => void } = $props();
 
@@ -19,6 +19,7 @@
 	const about = $derived(session.summary?.about);
 	// When orfoni sends continue to a session that ran into a plan limit or an API error, so the list tells it from one that needs you.
 	const continues = $derived(continuesAt(session));
+	const scheduled = $derived(scheduledChip(session, now));
 </script>
 
 <button class="row" class:unread data-session={session.id} aria-current={selected ? 'true' : undefined} aria-haspopup={onmenu ? 'menu' : undefined} onclick={onselect} oncontextmenu={contextMenu}>
@@ -29,10 +30,11 @@
 			<span class="sr-only">{sessionState(session)}{unread ? ', unread' : ''},</span>
 			<span class="time" title="Last message">{relativeTime(lastActive(session), now)}</span>
 		</span>
-		{#if about || session.tasks || memory || continues !== null}
+		{#if about || session.tasks || memory || continues !== null || scheduled}
 			<span class="line second">
 				<span class="about" title={about}>{about ?? ''}</span>
 				{#if continues !== null}<span class="chip" title={session.limit ? 'orfoni sends continue once the limit has reset' : 'orfoni sends continue after the API error'}>continues {shortTime(continues, now)}</span>{/if}
+				{#if scheduled}<span class="chip" class:failed={scheduled === 'not sent'} title="Your scheduled message">{scheduled}</span>{/if}
 				{#if session.tasks}
 					<span class="chip"><span aria-hidden="true">{session.tasks.done}/{session.tasks.total}</span><span class="sr-only">, {tasksDone(session.tasks)}</span></span>
 				{/if}
@@ -120,6 +122,7 @@
 		font-weight: 600;
 	}
 
+	.chip.failed,
 	.chip.oom {
 		color: var(--danger);
 		font-weight: 600;

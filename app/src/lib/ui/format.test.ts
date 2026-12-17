@@ -1,7 +1,7 @@
 import type { ChatItem } from '@orfoni/protocol';
 import { expect, test } from 'vitest';
-import { summary } from '../testing';
-import { apiErrorNote, atTime, continuesAt, conversationPrompt, conversationTitle, limitNote, minutesOfDay, modelSwitchNote, sessionState, sessionTitle, shortTime, timeOfDay, windowStartNote } from './format';
+import { scheduledMessage, summary } from '../testing';
+import { apiErrorNote, atTime, continuesAt, conversationPrompt, conversationTitle, limitNote, minutesOfDay, modelSwitchNote, scheduledChip, scheduledFiles, scheduledNote, sessionState, sessionTitle, shortTime, timeOfDay, windowStartNote } from './format';
 
 const user = (text: string): ChatItem => ({ kind: 'user', id: text, text, at: 1000 });
 
@@ -31,11 +31,42 @@ test('a session or an earlier conversation that starts with a PDF is named after
 // Times of day on 2026-11-09 and the days after, in the time zone the tests run in, as the app shows them.
 const at = (hour: number, minute = 0, day = 9) => new Date(2026, 10, day, hour, minute).getTime();
 
-test('a time within a day shows by its clock, and one further off with its weekday', () => {
+test('a time within a day shows by its clock, one further off with its weekday, and one past six days with its date too', () => {
 	expect(shortTime(at(1, 0, 10), at(21, 12))).toBe('01:00');
 	expect(atTime(at(1, 0, 10), at(21, 12))).toBe('at 01:00');
 	expect(shortTime(at(12, 0, 12), at(21, 12))).toMatch(/^\S+ 12:00$/);
 	expect(atTime(at(12, 0, 12), at(21, 12))).toBe(shortTime(at(12, 0, 12), at(21, 12)));
+	expect(shortTime(at(21, 0, 15), at(21, 12))).not.toMatch(/15/);
+	// The weekday alone would read as today.
+	expect(shortTime(at(21, 0, 16), at(21, 12))).toMatch(/16.*21:00$/);
+	expect(atTime(at(21, 0, 16), at(21, 12))).toBe(shortTime(at(21, 0, 16), at(21, 12)));
+});
+
+test('a scheduled message says when it goes, that it is on its way, that it waits for your answer, or why it was not sent', () => {
+	const now = at(21, 12);
+	const message = scheduledMessage({ sendAt: at(22) });
+	expect(scheduledNote(message, 'working', now)).toBe('Sends at 22:00');
+	expect(scheduledNote({ ...message, sendAt: at(22, 0, 11) }, 'idle', now)).toMatch(/^Sends \S+ 22:00$/);
+	expect(scheduledNote(message, 'needs_approval', now)).toBe('Sends at 22:00');
+	expect(scheduledNote(message, 'working', at(22))).toBe('Sending');
+	expect(scheduledNote(message, 'needs_approval', at(22))).toBe('Waits for your answer to the request above');
+	expect(scheduledNote(message, 'needs_answer', at(22))).toBe('Waits for your answer to the request above');
+	expect(scheduledNote({ ...message, problem: 'Claude Code did not start within 60 s' }, 'offline', at(22))).toBe('Not sent: Claude Code did not start within 60 s');
+});
+
+test('a scheduled message names the files it carries and counts its images', () => {
+	expect(scheduledFiles(scheduledMessage({ images: 1 }))).toBe('1 image');
+	expect(scheduledFiles(scheduledMessage({ images: 2, documents: ['notes.md', 'report.pdf'] }))).toBe('2 images, notes.md, report.pdf');
+	expect(scheduledFiles(scheduledMessage())).toBeNull();
+});
+
+test('the list says when the next scheduled message goes, or that one was not sent', () => {
+	const now = at(21, 12);
+	const next = scheduledMessage({ sendAt: at(22) });
+	const failed = scheduledMessage({ sendAt: at(23), problem: 'Claude Code did not start within 60 s' });
+	expect(scheduledChip(summary('s1'), now)).toBeNull();
+	expect(scheduledChip(summary('s1', 'idle', { scheduled: [next] }), now)).toBe('sends 22:00');
+	expect(scheduledChip(summary('s1', 'idle', { scheduled: [next, failed] }), now)).toBe('not sent');
 });
 
 test('a session that ran into a plan limit says when the limit resets and when orfoni sends continue', () => {

@@ -4,7 +4,7 @@ import { FakeDeviceFiles } from './device-files';
 import { FakeTransport } from './fake-transport';
 import { Drafts } from './drafts.svelte';
 import { HubClient, isRecent } from './hub-client.svelte';
-import { otherSession } from './testing';
+import { otherSession, scheduledMessage } from './testing';
 
 const CLAUDE_1 = ClaudeSessionId.parse('11111111-1111-4111-8111-111111111111');
 const CLAUDE_2 = ClaudeSessionId.parse('22222222-2222-4222-8222-222222222222');
@@ -460,7 +460,7 @@ describe('releases', () => {
 });
 
 
-test('an idle or ended session counts as recent for 48 hours after a message last passed, and one that works, waits, has an unread reply or failed always does', () => {
+test('an idle or ended session counts as recent for 48 hours after a message last passed, and one that works, waits, has an unread reply, failed or has a message scheduled always does', () => {
 	const now = 10 * 86_400_000;
 	const hours = (count: number) => now - count * 3600_000;
 	const at = (state: SessionStateKind, lastActiveAt: number) => ({ ...session('s1', '/root/projects/alpha', now, state), lastActiveAt });
@@ -470,4 +470,5 @@ test('an idle or ended session counts as recent for 48 hours after a message las
 	expect(isRecent(at('offline', hours(72)), now)).toBe(false);
 	for (const state of ['working', 'needs_approval', 'needs_answer', 'answered', 'failed'] as const) expect(isRecent(at(state, hours(240)), now)).toBe(true);
 	expect(isRecent({ ...session('s2', '/root/projects/alpha', hours(1)), lastActiveAt: null }, now)).toBe(true);
+	expect(isRecent({ ...at('offline', hours(240)), scheduled: [scheduledMessage({ sendAt: now + 3600_000 })] }, now)).toBe(true);
 });

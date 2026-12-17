@@ -1,4 +1,4 @@
-import { ClaudeSessionId, SessionId, type ClaudeModel, type OtherSession, type SessionStateKind, type SessionSummary } from '@orfoni/protocol';
+import { ClaudeSessionId, ScheduledId, SessionId, type ClaudeModel, type OtherSession, type ScheduledMessage, type SessionStateKind, type SessionSummary } from '@orfoni/protocol';
 import { FakeDeviceFiles } from './device-files';
 import { FakeTransport } from './fake-transport';
 import { HubClient } from './hub-client.svelte';
@@ -56,6 +56,10 @@ export function summary(id: string, state: SessionStateKind = 'idle', changes: P
 		scheduled: [],
 		...changes,
 	};
+}
+
+export function scheduledMessage(changes: Partial<ScheduledMessage> = {}): ScheduledMessage {
+	return { id: ScheduledId.parse('0b6c2e1a-1111-4222-8333-944455556666'), text: 'Start on part two', images: 0, documents: [], sendAt: Date.now() + 3600_000, problem: null, ...changes };
 }
 
 export async function connectedClient(sessions: SessionSummary[], others: OtherSession[] = [], device = new FakeDeviceFiles()): Promise<{ client: HubClient; transport: FakeTransport; device: FakeDeviceFiles }> {

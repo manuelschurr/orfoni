@@ -1,9 +1,10 @@
 <script lang="ts">
-	import { ImageType, MAX_DOCUMENT_BYTES, MAX_DOCUMENTS, MAX_IMAGE_BYTES, MAX_IMAGES, type SessionId, type SlashCommand } from '@orfoni/protocol';
+	import { ImageType, MAX_DOCUMENT_BYTES, MAX_DOCUMENTS, MAX_IMAGE_BYTES, MAX_IMAGES, type MessageDocument, type MessageImage, type SessionId, type SlashCommand } from '@orfoni/protocol';
 	import { onMount, tick } from 'svelte';
 	import type { Attached, Attachment } from '../drafts.svelte';
 	import type { HubClient } from '../hub-client.svelte';
 	import { needsYou } from './format';
+	import ScheduleDialog from './ScheduleDialog.svelte';
 
 	const KINDS = {
 		image: { most: MAX_IMAGES, bytes: MAX_IMAGE_BYTES, one: 'An image', many: 'images' },
@@ -18,6 +19,7 @@
 	const attachments = $derived(client.drafts.get(sessionId).attachments);
 	let dragging = $state(false);
 	let sending = $state(false);
+	let scheduling = $state(false);
 	let error = $state<string | null>(null);
 	let box: HTMLTextAreaElement | undefined = $state();
 	// Escape closes the suggestions and the arrow keys move the highlight for the text typed so far, so typing on opens them again at the top.
@@ -26,6 +28,7 @@
 	let focused = $state(false);
 	const sessionState = $derived(client.sessions.get(sessionId)?.state);
 	const projectDir = $derived(client.sessions.get(sessionId)?.projectDir);
+	const nothing = $derived(text.trim() === '' && attachments.length === 0);
 	const placeholder = $derived(
 		sessionState === 'offline' ? 'Send a message to resume this session' : sessionState && needsYou(sessionState) ? 'Answer the request above, then send your message' : 'Message Claude',
 	);
@@ -149,25 +152,39 @@
 
 	const data = (attached: Attached) => attached.dataUrl.slice(attached.dataUrl.indexOf(',') + 1);
 
+	// Hands the draft over and clears it from the box once the hub has taken it.
+	async function handOver(give: (text: string, images: MessageImage[], documents: MessageDocument[]) => Promise<void>): Promise<void> {
+		const draft = { text, attachments };
+		await give(
+			draft.text.trim() === '' ? '' : draft.text,
+			draft.attachments.flatMap((image) => (image.kind === 'image' ? [{ type: image.type, data: data(image) }] : [])),
+			draft.attachments.flatMap((document) => (document.kind === 'document' ? [{ name: document.name, data: data(document) }] : [])),
+		);
+		client.drafts.sent(sessionId, draft);
+	}
+
 	async function submit(): Promise<void> {
-		const message = text;
-		const attached = attachments;
-		if ((message.trim() === '' && attached.length === 0) || sending) return;
+		if (nothing || sending) return;
 		sending = true;
 		error = null;
 		try {
-			await client.send(
-				sessionId,
-				message.trim() === '' ? '' : message,
-				attached.flatMap((image) => (image.kind === 'image' ? [{ type: image.type, data: data(image) }] : [])),
-				attached.flatMap((document) => (document.kind === 'document' ? [{ name: document.name, data: data(document) }] : [])),
-			);
-			client.drafts.sent(sessionId, { text: message, attachments: attached });
+			await handOver((...message) => client.send(sessionId, ...message));
 		} catch (e) {
 			error = `${(e as Error).message} Your message is still here.`;
 		} finally {
 			sending = false;
 		}
+	}
+
+	async function schedule(sendAt: number): Promise<void> {
+		await handOver((...message) => client.schedule(sessionId, sendAt, ...message));
+		error = null;
+	}
+
+	// The button that opened the dialog is off once the box is empty, so the focus goes on in the box, as it does after a sent message.
+	function closeSchedule(): void {
+		scheduling = false;
+		if (!touch) void tick().then(() => box?.focus());
 	}
 
 	function keydown(event: KeyboardEvent): void {
@@ -267,11 +284,15 @@
 			onfocus={() => (focused = true)}
 			onblur={() => (focused = false)}
 		></textarea>
-		<button class="send btn btn-primary" type="submit" disabled={sending || (text.trim() === '' && attachments.length === 0)}>{sending ? 'Sending' : 'Send'}</button>
+		<button class="later" type="button" aria-label="Send later" title="Send later" disabled={sending || nothing} onclick={() => (scheduling = true)}>
+			<svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="7" /><path d="M10 6v4.2l2.8 1.6" /></svg>
+		</button>
+		<button class="send btn btn-primary" type="submit" disabled={sending || nothing}>{sending ? 'Sending' : 'Send'}</button>
 	</div>
 	{#if error}<p class="error" id="composer-error" role="alert">{error}</p>{/if}
 	<p class="hint">{touch ? 'Enter adds a line, Send sends' : 'Enter sends, Shift+Enter adds a line'}, and a message that starts with ! runs in the shell.</p>
 </form>
+{#if scheduling}<ScheduleDialog onsubmit={schedule} onclose={closeSchedule} />{/if}
 
 <style>
 	.composer {
@@ -398,20 +419,37 @@
 	}
 
 	/* The input stays focusable for the keyboard, and the label around it is what you see and click. */
-	.attach {
+	.attach,
+	.later {
 		position: relative;
 		display: grid;
 		flex: none;
 		place-items: center;
 		width: 2.1rem;
 		height: 2.1rem;
-		margin-left: -0.5rem;
 		border-radius: 10px;
 		color: var(--muted);
 		cursor: pointer;
 	}
 
-	.attach:hover {
+	.attach {
+		margin-left: -0.5rem;
+	}
+
+	.later {
+		margin-right: -0.3rem;
+		padding: 0;
+		border: 0;
+		background: none;
+	}
+
+	.later:disabled {
+		opacity: 0.5;
+		cursor: default;
+	}
+
+	.attach:hover,
+	.later:hover:not(:disabled) {
 		background: var(--hover);
 		color: var(--text);
 	}
@@ -429,7 +467,8 @@
 		pointer-events: none;
 	}
 
-	.attach svg {
+	.attach svg,
+	.later svg {
 		width: 1.15rem;
 		height: 1.15rem;
 		fill: none;
@@ -469,9 +508,13 @@
 		padding: 0.4rem 0.4rem 0.4rem 0.75rem;
 	}
 
-	:global(.narrow) .attach {
+	:global(.narrow) .attach,
+	:global(.narrow) .later {
 		width: 2.5rem;
 		height: 2.5rem;
+	}
+
+	:global(.narrow) .attach {
 		margin-left: -0.4rem;
 	}
 

@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, within } from '@testing-library/svelte';
 import { tick } from 'svelte';
 import { beforeEach, expect, test, vi } from 'vitest';
-import { connectedClient, otherSession, summary } from '../testing';
+import { connectedClient, otherSession, scheduledMessage, summary } from '../testing';
 import Sidebar from './Sidebar.svelte';
 
 const GB = 1024 ** 3;
@@ -83,6 +83,18 @@ test('a row whose turn ended on an API error reads as that, and shows when orfon
 	expect(row(/Flash the boards/).textContent).toContain('API error');
 	expect(row(/Sort the photos/).textContent).not.toContain('continues');
 	expect(row(/Sort the photos/).textContent).toContain('API error');
+});
+
+test('a row shows when a scheduled message goes or that it was not sent, and a session with one stays in view however long it has been quiet', async () => {
+	const soon = Date.now() + 3 * HOUR;
+	const clock = new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(soon);
+	const { client } = await connectedClient([
+		summary('s1', 'idle', { title: 'Flash the boards', stateSince: T - 240 * HOUR, scheduled: [scheduledMessage({ sendAt: soon })] }),
+		summary('s2', 'offline', { title: 'Sort the photos', stateSince: T - 240 * HOUR, scheduled: [scheduledMessage({ problem: 'Claude Code did not start within 60 s' })] }),
+	]);
+	render(Sidebar, { client, onnew: () => {} });
+	expect(words(row(/Flash the boards/))).toContain(`sends ${clock}`);
+	expect(words(row(/Sort the photos/))).toContain('not sent');
 });
 
 test('a row with no summary, no tasks, and memory under 1 GB shows only its title, state, and time', async () => {
