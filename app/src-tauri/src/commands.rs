@@ -242,6 +242,12 @@ pub fn opened_notice(app: AppHandle, state: State<'_, AppState>) -> Option<Strin
     state.opened.lock().unwrap().take().or_else(|| background::opened(&app))
 }
 
+/// Starts the installed binary again, which after a Linux update is the new version, since the package manager replaced it in place.
+#[tauri::command]
+pub fn restart(app: AppHandle) {
+    app.restart()
+}
+
 #[tauri::command]
 pub fn terminal_resize(state: State<'_, AppState>, id: u32, cols: u32, rows: u32) {
     if let Some(terminal) = state.terminal(id) {

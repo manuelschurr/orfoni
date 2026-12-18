@@ -13,7 +13,7 @@
 		});
 	});
 
-	// On Windows the installer closes orfoni, installs the new version without asking, and starts it again, so a successful install never returns here.
+	// A successful install never returns here: on Windows the installer closes orfoni and starts the new version, and on Linux orfoni starts itself again once the package is in.
 	async function install(): Promise<void> {
 		if (!update) return;
 		step = { kind: 'installing' };

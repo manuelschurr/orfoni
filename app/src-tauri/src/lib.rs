@@ -80,6 +80,7 @@ pub fn run() {
             commands::key_create,
             commands::key_import,
             commands::opened_notice,
+            commands::restart,
             downloads::file_write,
             downloads::file_finish,
         ])

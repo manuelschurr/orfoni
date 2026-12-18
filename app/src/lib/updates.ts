@@ -1,3 +1,4 @@
+import { invoke } from '@tauri-apps/api/core';
 import { check } from '@tauri-apps/plugin-updater';
 
 export interface Update {
@@ -11,5 +12,14 @@ export async function findUpdate(): Promise<Update | null> {
 		console.warn('update check', error);
 		return null;
 	});
-	return update && { version: update.version, install: () => update.downloadAndInstall() };
+	return (
+		update && {
+			version: update.version,
+			// On Windows the installer ends orfoni and starts the new version, so this restart only runs on Linux, where the package is installed under the running app.
+			install: async () => {
+				await update.downloadAndInstall();
+				await invoke('restart');
+			}
+		}
+	);
 }
