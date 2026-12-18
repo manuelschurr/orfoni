@@ -132,6 +132,8 @@ Releases after 0.3.40 also carry a Debian package, `orfoni_<version>_amd64.deb`,
 sudo apt install ./orfoni_<version>_amd64.deb
 ```
 
+From a folder such as `~/Downloads`, apt ends with a notice that the download is performed unsandboxed as root because user `_apt` cannot read the file. That is not an error: apt reads the file as root instead and installs it.
+
 orfoni then shows in the application menu among the development tools. It updates itself as on Windows: Update to <version> in the session list downloads the new package, checks that it carries the release key's signature, and installs it with `pkexec dpkg -i`, so the desktop asks for your password before orfoni starts again on the new version.
 
 Everything else works as in the Windows app, with these differences:
