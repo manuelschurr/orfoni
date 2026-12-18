@@ -15,8 +15,9 @@ use tauri::{AppHandle, Manager, Runtime};
 const PARTS: &str = "downloads";
 const PART_LIFETIME: Duration = Duration::from_secs(3600);
 #[cfg(desktop)]
-const PROGRAM_TYPES: [&str; 17] = [
+const PROGRAM_TYPES: [&str; 23] = [
     "exe", "msi", "msix", "appx", "bat", "cmd", "com", "scr", "ps1", "vbs", "js", "jse", "wsf", "hta", "lnk", "reg", "cpl",
+    "desktop", "appimage", "run", "jar", "deb", "rpm",
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -475,7 +476,10 @@ mod tests {
 
     #[test]
     fn only_program_types_count_as_programs() {
-        for name in ["a.exe", "a.MSI", "report.pdf.exe", "x.ps1", "x.lnk", "x.js", ".exe"] {
+        for name in [
+            "a.exe", "a.MSI", "report.pdf.exe", "x.ps1", "x.lnk", "x.js", ".exe", "orfoni.desktop", "Tool.AppImage", "setup.run",
+            "app.jar", "orfoni_0.3.41_amd64.deb", "tool.RPM",
+        ] {
             assert!(is_program(name), "{name}");
         }
         for name in ["report.pdf", "exe", "a.exe.txt", "notes.md", "app.json"] {
