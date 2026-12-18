@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds the signed release APK at the version of a GitHub release that the windows workflow makes, and attaches it to that release, where Obtainium finds it. build and attach do one of the two, so the APK can build while the workflow still runs.
+# Builds the signed release APK at the version of a GitHub release that the release workflow makes, and attaches it to that release, where Obtainium finds it. build and attach do one of the two, so the APK can build while the workflow still runs.
 set -euo pipefail
 case ${1:-} in
 	build | attach) step=$1 && shift ;;

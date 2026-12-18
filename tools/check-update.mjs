@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Checks an update manifest the way the Windows app's updater will: each platform's installer must carry a minisign signature that the public key in tauri.conf.json verifies. Takes the manifest's path or URL, the live one by default, and optionally a folder holding the installers, to check them before they are published.
+// Checks an update manifest the way the desktop app's updater will: each platform's installer must carry a minisign signature that the public key in tauri.conf.json verifies. Takes the manifest's path or URL, the live one by default, and optionally a folder holding the installers, to check them before they are published.
 import { createHash, createPublicKey, verify } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';

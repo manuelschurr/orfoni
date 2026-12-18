@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Publishes a release: the windows workflow builds the Windows installer and makes the GitHub release v<major>.<minor>.<run number>, while this server builds the Android APK at that version, which goes on the release once it exists. A run ID continues a release whose windows run is already under way, as after this script was stopped.
+# Publishes a release: the release workflow builds the Windows installer and the Linux package and makes the GitHub release v<major>.<minor>.<run number>, while this server builds the Android APK at that version, which goes on the release once it exists. A run ID continues a release whose release run is already under way, as after this script was stopped.
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -8,24 +8,24 @@ base=$(node -p "require('$root/app/src-tauri/tauri.conf.json').version.split('.'
 if [ $# -gt 0 ]; then
 	run=$(gh run view "$1" --repo "$repo" --json databaseId,number)
 else
-	before=$(gh run list --repo "$repo" --workflow windows --limit 1 --json databaseId --jq '.[0].databaseId // 0')
-	gh workflow run windows --repo "$repo" --ref main
+	before=$(gh run list --repo "$repo" --workflow windows.yml --limit 1 --json databaseId --jq '.[0].databaseId // 0')
+	gh workflow run windows.yml --repo "$repo" --ref main
 	for _ in $(seq 1 30); do
-		run=$(gh run list --repo "$repo" --workflow windows --limit 1 --json databaseId,number --jq '.[0]')
+		run=$(gh run list --repo "$repo" --workflow windows.yml --limit 1 --json databaseId,number --jq '.[0]')
 		[ "$(jq -r .databaseId <<< "$run")" != "$before" ] && break
 		sleep 2
 	done
-	[ "$(jq -r .databaseId <<< "$run")" != "$before" ] || { echo "the windows run did not show up within a minute" >&2; exit 1; }
+	[ "$(jq -r .databaseId <<< "$run")" != "$before" ] || { echo "the release run did not show up within a minute" >&2; exit 1; }
 fi
 id=$(jq -r .databaseId <<< "$run")
 version="$base.$(jq -r .number <<< "$run")"
-echo "windows run $id builds v$version"
+echo "release run $id builds v$version"
 log=$(mktemp --suffix=-apk.log)
 echo "the APK builds meanwhile, logging to $log"
 "$root/tools/android/release.sh" build "$version" > "$log" 2>&1 &
 apk=$!
 if ! gh run watch "$id" --repo "$repo" --exit-status --interval 30 > /dev/null; then
-	echo "windows run $id failed, so v$version gets no APK; waiting for its build to end" >&2
+	echo "release run $id failed, so v$version gets no APK; waiting for its build to end" >&2
 	wait "$apk" || true
 	exit 1
 fi
