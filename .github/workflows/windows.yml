@@ -22,6 +22,7 @@ jobs:
       - run: npm run build
 
   build:
+    name: build ${{ matrix.bundle }}
     needs: test
     strategy:
       matrix:
