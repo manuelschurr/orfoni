@@ -1,8 +1,8 @@
 # orfoni
 
-orfoni lets you run and follow Claude Code sessions on a remote machine from Windows or Android. Each session runs as an ordinary interactive `claude` in its own tmux session on the server. orfoni shows it as a chat and as a terminal at the same time, lets you answer Claude's approvals and questions from either one, and keeps every session running when no client is connected.
+orfoni lets you run and follow Claude Code sessions on a remote machine from Windows, Linux or Android. Each session runs as an ordinary interactive `claude` in its own tmux session on the server. orfoni shows it as a chat and as a terminal at the same time, lets you answer Claude's approvals and questions from either one, and keeps every session running when no client is connected.
 
-Status: milestone 4 of 4 under way. The server side, `orfoni-hub`, the Windows app and a first Android app work, and a command-line client covers the basics. The design is in [docs/design.md](docs/design.md).
+Status: milestone 4 of 4 under way. The server side, `orfoni-hub`, the Windows and Linux apps and a first Android app work, and a command-line client covers the basics. The design is in [docs/design.md](docs/design.md).
 
 ## How it works
 
@@ -51,7 +51,7 @@ To open a session's terminal on the server, run `tmux -L orfoni attach -t =orfon
 
 ## Windows
 
-Each release on the repository's Releases page carries the Windows installer, `orfoni_<version>_x64-setup.exe`, which the `windows` GitHub Actions workflow builds. The installer is not signed, so Windows SmartScreen warns about it, and More info, then Run anyway, installs it. The app needs Microsoft Edge WebView2, which Windows 10 and 11 normally have already.
+Each release on the repository's Releases page carries the Windows installer, `orfoni_<version>_x64-setup.exe`, which the release workflow in `.github/workflows/windows.yml` builds. The installer is not signed, so Windows SmartScreen warns about it, and More info, then Run anyway, installs it. The app needs Microsoft Edge WebView2, which Windows 10 and 11 normally have already.
 
 From 0.3.19 on, orfoni updates itself. When a newer release is out, the session list shows Update to <version> under the orfoni name. A click downloads it, checks that it carries the release key's signature, installs it without further questions, and starts orfoni again. orfoni looks for one when it starts, each time it connects to the hub, and as soon as the hub says a release is out, which `tools/release.sh` tells the hub with `orfoni announce-release` once the release is published. Versions up to 0.3.21 look every six hours instead. Earlier versions have no updater, so 0.3.19 is installed by hand once.
 
@@ -124,6 +124,23 @@ Sessions you started outside orfoni, in Tabby's tmux, from Termius, or as a back
 
 The clock next to a folder's name in the session list opens the folder's earlier conversations, the ones `claude --resume` offers there, and Continue an earlier conversation in this folder in the new session dialog opens them for any folder. orfoni lists the newest 200 with each one's title, when it last changed and its first message, and the search box narrows them to the ones that hold every word you type. Continue session starts an orfoni session in the folder that goes on with the conversation, titled after it, on the model, effort and permissions you pick. The list leaves out a conversation that an orfoni session holds, which you open from the session list, and one that runs outside orfoni right now, which Port into orfoni takes over. orfoni reads the conversations from Claude Code's history in `~/.claude/projects/` through the Agent SDK.
 
+## Linux
+
+Releases after 0.3.40 also carry a Debian package, `orfoni_<version>_amd64.deb`, which the release workflow builds on Ubuntu 24.04. It runs on 64-bit Ubuntu 24.04 and the distributions built on it, such as DragonOS Noble. Install it once with apt, which also installs WebKitGTK if the system lacks it:
+
+```sh
+sudo apt install ./orfoni_<version>_amd64.deb
+```
+
+orfoni then shows in the application menu among the development tools. It updates itself as on Windows: Update to <version> in the session list downloads the new package, checks that it carries the release key's signature, and installs it with `pkexec dpkg -i`, so the desktop asks for your password before orfoni starts again on the new version.
+
+Everything else works as in the Windows app, with these differences:
+
+- The settings and `known-hosts.json` are in `~/.local/share/com.orfoni.app`, and the default key file `~/.ssh/id_ed25519` is the one in your home folder.
+- Notifications go to the desktop's notification service. A click on one opens its session wherever the service reports clicks, as LXQt's does. A session that cannot go on without you sets the urgency hint of the orfoni window, where Windows flashes the taskbar button.
+- What Claude Code copies in the terminal goes to the desktop's clipboard, and the clipboard keys are the ones of the Windows app.
+- A file Claude sent is saved to the Downloads folder of `xdg-user-dirs`, usually `~/Downloads`, and opens in the app `xdg-open` picks for its type. Linux has no Zone.Identifier mark, so the file carries none. Besides the Windows program types, a `.desktop`, `.AppImage`, `.run`, `.jar`, `.deb` or `.rpm` file is shown in its folder instead of opened.
+
 ## Android
 
 From 0.3.18 on, releases also carry an Android APK, `orfoni_<version>_android-arm64.apk`, for phones with a 64-bit ARM processor, which nearly every phone of the last years has. To get new versions without downloading each one, install [Obtainium](https://github.com/ImranR98/Obtainium) and add `https://github.com/manuelschurr/orfoni` to it. Obtainium watches the releases and installs each new APK, in the background on Android 12 and later, after Android asked once whether it may install apps. Every release is signed with the same key, which is what lets a new version install over the old one.
@@ -166,9 +183,11 @@ tools/android/install.sh
 npx playwright test -c app/e2e-android
 ```
 
-Releases are signed with one key. Make it once with `tools/android/release-key.sh` and back up `~/.config/orfoni/android` outside the server, since Android installs an update only when its signature matches. After the windows workflow published a release, `tools/android/release.sh <version>` builds the signed APK at that version and attaches it to the release, and `build` or `attach` before the version does only one of the two. `tools/release.sh` does it all in one go: it starts the windows workflow, builds the APK on the server while GitHub builds the installer, and attaches the APK once the release is out. `tools/release.sh <run ID>` continues a release whose windows run is already under way, as after the script was stopped.
+The release workflow builds the Linux package on Ubuntu 24.04 with `npm run tauri -w app -- build --bundles deb`, after it installs the packages its Linux step lists. A package built on a newer Ubuntu, such as this server's 26.04, needs a newer glibc than 24.04 has and does not start there, so build it on 24.04 or in a 24.04 root.
 
-The Windows app installs only updates signed with the updater key. `npx tauri signer generate` made it once, without a passphrase, in `~/.config/orfoni/updater`. Its public half sits in `tauri.conf.json` and the private key in the repository secret `TAURI_SIGNING_PRIVATE_KEY`, and the workflow fails without it. Back it up with the Android key: without it, installed apps can no longer update, and a build with a new key has to be installed by hand. The workflow signs the installer and writes `latest.json` next to it, and `tools/check-update.mjs` checks the signature against the public key before the release goes out. Run without arguments, it checks the live release.
+Releases are signed with one key. Make it once with `tools/android/release-key.sh` and back up `~/.config/orfoni/android` outside the server, since Android installs an update only when its signature matches. After the release workflow published a release, `tools/android/release.sh <version>` builds the signed APK at that version and attaches it to the release, and `build` or `attach` before the version does only one of the two. `tools/release.sh` does it all in one go: it starts the release workflow, builds the APK on the server while GitHub builds the installer and the Linux package, and attaches the APK once the release is out. `tools/release.sh <run ID>` continues a release whose workflow run is already under way, as after the script was stopped.
+
+The Windows and Linux apps install only updates signed with the updater key. `npx tauri signer generate` made it once, without a passphrase, in `~/.config/orfoni/updater`. Its public half sits in `tauri.conf.json` and the private key in the repository secret `TAURI_SIGNING_PRIVATE_KEY`, and the workflow fails without it. Back it up with the Android key: without it, installed apps can no longer update, and a build with a new key has to be installed by hand. The workflow signs the installer and the Linux package and writes `latest.json` next to them, and `tools/check-update.mjs` checks both signatures against the public key before the release goes out. Run without arguments, it checks the live release.
 
 ## License
 
