@@ -204,6 +204,14 @@ export function shellName(target: string): string {
 	return `Shell ${target.split('-sh').pop()}`;
 }
 
+// A terminal tab shows at most this many characters of its label, so its close button stays on a phone's screen.
+export const TAB_LABEL_MAX = 15;
+
+export function tabLabel(label: string): string {
+	const characters = [...label];
+	return characters.length <= TAB_LABEL_MAX ? label : `${characters.slice(0, TAB_LABEL_MAX - 1).join('').trimEnd()}…`;
+}
+
 const GB = 1024 ** 3;
 const MB = 1024 ** 2;
 

@@ -1,7 +1,7 @@
 import type { ChatItem } from '@orfoni/protocol';
 import { expect, test } from 'vitest';
 import { scheduledMessage, summary } from '../testing';
-import { apiErrorNote, atTime, continuesAt, conversationPrompt, conversationTitle, limitNote, minutesOfDay, modelSwitchNote, scheduledChip, scheduledFiles, scheduledNote, sessionState, sessionTitle, shellName, shortTime, timeOfDay, windowStartNote } from './format';
+import { apiErrorNote, atTime, continuesAt, conversationPrompt, conversationTitle, limitNote, minutesOfDay, modelSwitchNote, scheduledChip, scheduledFiles, scheduledNote, sessionState, sessionTitle, shellName, shortTime, tabLabel, timeOfDay, windowStartNote } from './format';
 
 const user = (text: string): ChatItem => ({ kind: 'user', id: text, text, at: 1000 });
 
@@ -117,6 +117,15 @@ test("the hub's last start of a window says whether it started one, found one ru
 	expect(windowStartNote({ at: at(5, 30), started: false, resetsAt: at(6), problem: null }, stamp)).toBe('<5:30>: a window was running until <6:00>.');
 	expect(windowStartNote({ at: at(5, 30), started: false, resetsAt: at(6), problem: "You've hit your 5-hour limit" }, stamp)).toBe("<5:30>: a window was running until <6:00>. You've hit your 5-hour limit");
 	expect(windowStartNote({ at: at(5, 30), started: false, resetsAt: null, problem: 'authentication_failed' }, stamp)).toBe('<5:30>: failed. authentication_failed');
+});
+
+test('a terminal tab shows at most 15 characters of its label, ending in an ellipsis where it cuts, without a space before it', () => {
+	expect(tabLabel('Fix the bug')).toBe('Fix the bug');
+	expect(tabLabel('Shell 12 in abc')).toBe('Shell 12 in abc');
+	expect(tabLabel('Fix the login page')).toBe('Fix the login…');
+	expect(tabLabel('Shell 1 in orfoni')).toBe('Shell 1 in orf…');
+	expect(tabLabel('Räume 🧹 im Keller aufräumen')).toBe('Räume 🧹 im Kel…');
+	expect([...tabLabel('x'.repeat(200))]).toHaveLength(15);
 });
 
 test('a shell is named by the number its target ends in', () => {

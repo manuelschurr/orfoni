@@ -738,6 +738,27 @@ test('a shell keeps running after its tab closes, and the header offers it again
 	expect(within(terminals).getAllByRole('tab')).toEqual([within(terminals).getByRole('tab', { name: 'Shell 3 in alpha' })]);
 });
 
+test('a terminal tab shows at most 15 characters of a long name, so its close button stays on the screen, and names the whole of it', async () => {
+	stubMedia(narrowWindow);
+	vi.stubGlobal(
+		'ResizeObserver',
+		class {
+			observe() {}
+			disconnect() {}
+		},
+	);
+	withSessions([summary('a1', 'idle', { title: 'Move the login page to the new design system' })]);
+	render(App);
+	await fireEvent.click(await screen.findByRole('button', { name: /^Move the login page/ }));
+	await fireEvent.click(await screen.findByRole('button', { name: 'More' }));
+	await fireEvent.click(screen.getByRole('button', { name: 'Terminal' }));
+	const terminals = screen.getByRole('complementary', { name: 'Terminals' });
+	const tab = within(terminals).getByRole('tab', { name: 'Move the login page to the new design system' });
+	expect(tab.textContent).toBe('Move the login…');
+	expect(tab.title).toBe('Move the login page to the new design system');
+	expect(within(terminals).getByRole('button', { name: 'Close Move the login page to the new design system' })).toBeTruthy();
+});
+
 test('on a touch screen, a terminal opens with the row of keys and without taking the focus, so the phone keyboard stays closed', async () => {
 	stubMedia((query) => query === NARROW || query === '(pointer: coarse)');
 	vi.stubGlobal(

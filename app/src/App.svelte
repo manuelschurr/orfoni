@@ -23,7 +23,7 @@
 	import FilesPanel from './lib/ui/FilesPanel.svelte';
 	import FilesSheet from './lib/ui/FilesSheet.svelte';
 	import MemoryView from './lib/ui/MemoryView.svelte';
-	import { bytes, folderName, sessionTitle, shellName, windowTitle } from './lib/ui/format';
+	import { bytes, folderName, sessionTitle, shellName, tabLabel, windowTitle } from './lib/ui/format';
 	import HostKeyDialog from './lib/ui/HostKeyDialog.svelte';
 	import NewSessionDialog from './lib/ui/NewSessionDialog.svelte';
 	import OtherSessionView from './lib/ui/OtherSessionView.svelte';
@@ -302,8 +302,8 @@
 				<div class="tabs" role="tablist" aria-label="Open terminals">
 					{#each terminals as terminal (terminal.target)}
 						<div class="tab" class:shown={shownTerminal === terminal.target}>
-							<button role="tab" aria-selected={shownTerminal === terminal.target} title={terminal.target} onclick={() => openTerminal(terminal.target, terminal.label)}
-								>{terminal.label}</button
+							<button role="tab" aria-selected={shownTerminal === terminal.target} aria-label={terminal.label} title={terminal.label} onclick={() => openTerminal(terminal.target, terminal.label)}
+								>{tabLabel(terminal.label)}</button
 							>
 							<button class="close" aria-label="Close {terminal.label}" onclick={() => closeTerminal(terminal.target)}>
 								<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" /></svg>
