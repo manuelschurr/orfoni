@@ -1,7 +1,7 @@
 import type { ChatItem } from '@orfoni/protocol';
 import { expect, test } from 'vitest';
 import { scheduledMessage, summary } from '../testing';
-import { apiErrorNote, atTime, continuesAt, conversationPrompt, conversationTitle, limitNote, minutesOfDay, modelSwitchNote, scheduledChip, scheduledFiles, scheduledNote, sessionState, sessionTitle, shortTime, timeOfDay, windowStartNote } from './format';
+import { apiErrorNote, atTime, continuesAt, conversationPrompt, conversationTitle, limitNote, minutesOfDay, modelSwitchNote, scheduledChip, scheduledFiles, scheduledNote, sessionState, sessionTitle, shellName, shortTime, timeOfDay, windowStartNote } from './format';
 
 const user = (text: string): ChatItem => ({ kind: 'user', id: text, text, at: 1000 });
 
@@ -117,4 +117,8 @@ test("the hub's last start of a window says whether it started one, found one ru
 	expect(windowStartNote({ at: at(5, 30), started: false, resetsAt: at(6), problem: null }, stamp)).toBe('<5:30>: a window was running until <6:00>.');
 	expect(windowStartNote({ at: at(5, 30), started: false, resetsAt: at(6), problem: "You've hit your 5-hour limit" }, stamp)).toBe("<5:30>: a window was running until <6:00>. You've hit your 5-hour limit");
 	expect(windowStartNote({ at: at(5, 30), started: false, resetsAt: null, problem: 'authentication_failed' }, stamp)).toBe('<5:30>: failed. authentication_failed');
+});
+
+test('a shell is named by the number its target ends in', () => {
+	expect(shellName('=orfoni-a1-sh3')).toBe('Shell 3');
 });

@@ -2,7 +2,7 @@
 	import type { SessionSummary } from '@orfoni/protocol';
 	import { tick } from 'svelte';
 	import type { Change, HubClient, Result, Setting } from '../hub-client.svelte';
-	import { apiErrorNote, bytes, effortChoices, effortLabel, limitNote, modeChoices, modeLabel, modelChoices, modelRows, modelSwitchNote, oomKills, sessionState, sessionTitle, tasksDone, titleFrom, type Choices } from './format';
+	import { apiErrorNote, bytes, effortChoices, effortLabel, limitNote, modeChoices, modeLabel, modelChoices, modelRows, modelSwitchNote, oomKills, sessionState, sessionTitle, shellName, tasksDone, titleFrom, type Choices } from './format';
 
 	let {
 		client,
@@ -15,6 +15,7 @@
 		onfiles,
 		filesShown = false,
 		onshell,
+		shellsWithoutTab = [],
 		onforked,
 	}: {
 		client: HubClient;
@@ -28,6 +29,8 @@
 		onfiles?: () => void;
 		filesShown?: boolean;
 		onshell: (target: string) => void;
+		// The session's shells that still run with no tab open, which closing a tab leaves them in.
+		shellsWithoutTab?: string[];
 		onforked: (forked: Result<'forkSession'>[]) => void;
 	} = $props();
 	let error = $state<string | null>(null);
@@ -257,6 +260,9 @@
 					closeMoreThenOpen(() => onshell(target));
 				})}>New shell</button
 		>
+		{#each shellsWithoutTab as target (target)}
+			<button class="btn" title="{shellName(target)} still runs in the session's folder. Opens it again." onclick={() => closeMoreThenOpen(() => onshell(target))}>{shellName(target)}</button>
+		{/each}
 		<button
 			class="btn"
 			title={takesChanges ? 'Starts one or more sessions that go on from this point, each with a first message of its own, so the conversation can take several directions at once.' : 'You can fork as soon as Claude has finished the turn, as often as you like.'}

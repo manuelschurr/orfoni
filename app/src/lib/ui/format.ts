@@ -199,6 +199,11 @@ export function folderName(dir: string): string {
 	return dir.replace(/\/+$/, '').split('/').pop() || dir;
 }
 
+// A shell's target, as openShell gives it, ends in -sh and its number.
+export function shellName(target: string): string {
+	return `Shell ${target.split('-sh').pop()}`;
+}
+
 const GB = 1024 ** 3;
 const MB = 1024 ** 2;
 

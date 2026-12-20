@@ -701,6 +701,43 @@ test('on a narrow screen, a terminal opens over the conversation with a history 
 	await waitFor(() => expect(layers()).toBe(0));
 });
 
+test('a shell keeps running after its tab closes, and the header offers it again next to New shell until it is open', async () => {
+	stubMedia(narrowWindow);
+	vi.stubGlobal(
+		'ResizeObserver',
+		class {
+			observe() {}
+			disconnect() {}
+		},
+	);
+	const session = summary('a1', 'idle', { title: 'Fix the login page', shells: ['=orfoni-a1-sh2'] });
+	const { hub } = withSessions([session], [], { openShell: { target: '=orfoni-a1-sh3' } });
+	render(App);
+	await fireEvent.click(await screen.findByRole('button', { name: /^Fix the login page/ }));
+	await fireEvent.click(await screen.findByRole('button', { name: 'More' }));
+	await fireEvent.click(screen.getByRole('button', { name: 'Shell 2' }));
+	let terminals = screen.getByRole('complementary', { name: 'Terminals' });
+	expect(within(terminals).getAllByRole('tab')).toEqual([within(terminals).getByRole('tab', { name: 'Shell 2 in alpha' })]);
+
+	await fireEvent.click(screen.getByRole('button', { name: 'More' }));
+	expect(screen.queryByRole('button', { name: 'Shell 2' })).toBeNull();
+	await fireEvent.click(screen.getByRole('button', { name: 'New shell' }));
+	await waitFor(() => expect(within(terminals).getAllByRole('tab')).toHaveLength(2));
+	hub.line({ type: 'sessionUpdated', session: { ...session, shells: ['=orfoni-a1-sh2', '=orfoni-a1-sh3'] } });
+
+	await fireEvent.click(within(terminals).getByRole('button', { name: 'Close Shell 2 in alpha' }));
+	await fireEvent.click(screen.getByRole('button', { name: 'More' }));
+	expect(screen.getByRole('button', { name: 'Shell 2' })).toBeTruthy();
+	expect(screen.queryByRole('button', { name: 'Shell 3' })).toBeNull();
+	await fireEvent.click(within(terminals).getByRole('button', { name: 'Close Shell 3 in alpha' }));
+	expect(screen.queryByRole('complementary', { name: 'Terminals' })).toBeNull();
+	expect(screen.getByRole('button', { name: 'Shell 3' })).toBeTruthy();
+
+	await fireEvent.click(screen.getByRole('button', { name: 'Shell 3' }));
+	terminals = screen.getByRole('complementary', { name: 'Terminals' });
+	expect(within(terminals).getAllByRole('tab')).toEqual([within(terminals).getByRole('tab', { name: 'Shell 3 in alpha' })]);
+});
+
 test('on a touch screen, a terminal opens with the row of keys and without taking the focus, so the phone keyboard stays closed', async () => {
 	stubMedia((query) => query === NARROW || query === '(pointer: coarse)');
 	vi.stubGlobal(

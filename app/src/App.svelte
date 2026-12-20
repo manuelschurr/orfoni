@@ -23,7 +23,7 @@
 	import FilesPanel from './lib/ui/FilesPanel.svelte';
 	import FilesSheet from './lib/ui/FilesSheet.svelte';
 	import MemoryView from './lib/ui/MemoryView.svelte';
-	import { bytes, folderName, sessionTitle, windowTitle } from './lib/ui/format';
+	import { bytes, folderName, sessionTitle, shellName, windowTitle } from './lib/ui/format';
 	import HostKeyDialog from './lib/ui/HostKeyDialog.svelte';
 	import NewSessionDialog from './lib/ui/NewSessionDialog.svelte';
 	import OtherSessionView from './lib/ui/OtherSessionView.svelte';
@@ -199,7 +199,7 @@
 	}
 
 	function shell(current: SessionSummary, target: string): void {
-		openTerminal(target, `Shell ${target.split('-sh').pop()} in ${folderName(current.projectDir)}`);
+		openTerminal(target, `${shellName(target)} in ${folderName(current.projectDir)}`);
 	}
 </script>
 
@@ -232,6 +232,7 @@
 								onfiles={pressFiles}
 								{filesShown}
 								onshell={(target) => shell(session, target)}
+								shellsWithoutTab={session.shells.filter((target) => !terminals.some((open) => open.target === target))}
 								onforked={(forked) => started(...forked)}
 							/>
 							<ChatView

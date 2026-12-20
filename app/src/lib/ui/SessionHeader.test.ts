@@ -15,7 +15,7 @@ const taskList: TaskItem[] = [
 	{ id: '3', subject: 'Test 2: four pairs ranging at once', status: 'pending', activeForm: null },
 ];
 
-async function header(changes: Parameters<typeof summary>[2], props: { narrow?: boolean; touch?: boolean; onback?: () => void; ontasks?: () => void; onterminal?: () => void; onfiles?: () => void; onshell?: (target: string) => void } = {}) {
+async function header(changes: Parameters<typeof summary>[2], props: { narrow?: boolean; touch?: boolean; onback?: () => void; ontasks?: () => void; onterminal?: () => void; onfiles?: () => void; onshell?: (target: string) => void; shellsWithoutTab?: string[] } = {}) {
 	const session = summary('s1', 'working', { title: 'Fix the login page', ...changes });
 	const { client, transport } = await connectedClient([session]);
 	const forked = vi.fn();
@@ -653,6 +653,23 @@ test('in a narrow header, Terminal, Files and New shell fold More away as they o
 	await fireEvent.click(screen.getByRole('button', { name: 'New shell' }));
 	transport.answer(transport.unanswered('openShell'), { target: 'orfoni-s1-sh2' });
 	await waitFor(() => expect(onshell).toHaveBeenCalledWith('orfoni-s1-sh2'));
+	expect(more.getAttribute('aria-expanded')).toBe('false');
+});
+
+test('the header opens each shell that runs without a tab, by its number, and a narrow one folds More away as it does', async () => {
+	const onshell = vi.fn();
+	const { rerender } = await header({ state: 'idle' }, { onshell, shellsWithoutTab: ['=orfoni-s1-sh1', '=orfoni-s1-sh4'] });
+	const shells = screen.getAllByRole('button', { name: /^Shell / });
+	expect(shells.map((button) => button.textContent)).toEqual(['Shell 1', 'Shell 4']);
+	expect(shells[0]?.title).toBe("Shell 1 still runs in the session's folder. Opens it again.");
+	await fireEvent.click(screen.getByRole('button', { name: 'Shell 4' }));
+	expect(onshell).toHaveBeenCalledWith('=orfoni-s1-sh4');
+
+	await rerender({ narrow: true, shellsWithoutTab: ['=orfoni-s1-sh1'] });
+	const more = screen.getByRole('button', { name: 'More' });
+	await fireEvent.click(more);
+	await fireEvent.click(screen.getByRole('button', { name: 'Shell 1' }));
+	expect(onshell).toHaveBeenLastCalledWith('=orfoni-s1-sh1');
 	expect(more.getAttribute('aria-expanded')).toBe('false');
 });
 
