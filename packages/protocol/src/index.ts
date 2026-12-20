@@ -46,6 +46,8 @@ export const SessionSummary = z.object({
 	summary: z.object({ about: z.string(), status: z.string(), at: z.number() }).nullable().default(null),
 	tasks: z.object({ done: z.number().int(), total: z.number().int() }).nullable().default(null),
 	memory: z.object({ currentBytes: z.number(), maxBytes: z.number().nullable(), oomKills: z.number().int() }).nullable().default(null),
+	// The shells opened from the session that still run, as the targets openShell gave them, in the order they were opened. A shell runs on after its tab closes, until it exits or Stop ends it. An older hub reports none.
+	shells: z.array(z.string()).default([]),
 	// What Claude Code reports for the session, which follows /model and /effort. Effort is a string so a level the CLI adds later still shows.
 	model: z.object({ id: z.string(), name: z.string() }).nullable().default(null),
 	effort: z.string().nullable().default(null),

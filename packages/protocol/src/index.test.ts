@@ -203,12 +203,12 @@ test('a notice tells a client what to show about a session, and only kinds the a
 describe('milestone 3 fields', () => {
 	const base = { id: 's', projectDir: '/p', title: null, claudeSessionId: null, state: 'idle', stateSince: 1 };
 
-	test('a session summary from an older hub gets null summary, tasks, and memory', () => {
+	test('a session summary from an older hub gets null summary, tasks, and memory, and no shells', () => {
 		const message = parseHubMessage(JSON.stringify({ type: 'sessionUpdated', session: base }));
-		expect(message).toEqual({ type: 'sessionUpdated', session: { ...base, firstPrompt: null, lastActiveAt: null, summary: null, tasks: null, memory: null, model: null, effort: null, taskList: null, activity: null, permissionMode: null, context: null, turnFrom: null, push: null, limit: null, apiError: null, modelSwitch: null, scheduled: [] } });
+		expect(message).toEqual({ type: 'sessionUpdated', session: { ...base, firstPrompt: null, lastActiveAt: null, summary: null, tasks: null, memory: null, shells: [], model: null, effort: null, taskList: null, activity: null, permissionMode: null, context: null, turnFrom: null, push: null, limit: null, apiError: null, modelSwitch: null, scheduled: [] } });
 	});
 
-	test('a session summary carries its summary, task progress, and memory', () => {
+	test('a session summary carries its summary, task progress, memory, and running shells', () => {
 		const session = {
 			...base,
 			firstPrompt: 'Fix the login test',
@@ -216,6 +216,7 @@ describe('milestone 3 fields', () => {
 			summary: { about: 'Fixing the login test', status: 'Waiting for approval to run npm test', at: 2 },
 			tasks: { done: 3, total: 7 },
 			memory: { currentBytes: 1_200_000_000, maxBytes: 8_589_934_592, oomKills: 1 },
+			shells: ['=orfoni-a1-sh1', '=orfoni-a1-sh3'],
 			model: null,
 			effort: null,
 			taskList: null,

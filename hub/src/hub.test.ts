@@ -350,7 +350,7 @@ describe('startSession', () => {
 		]);
 		expect(JSON.parse(readFileSync(settings, 'utf8'))).toEqual(hookSettings(SOCKET, null, join(dir, 'uploads')));
 		expect(started).toEqual({
-			session: { id, projectDir: PROJECT, title: 'Notes', firstPrompt: null, claudeSessionId: claude, state: 'idle', stateSince: T0, lastActiveAt: T0, summary: null, tasks: null, memory: null, model: null, effort: null, taskList: null, activity: null, permissionMode: 'plan', context: null, turnFrom: null, push: null, limit: null, apiError: null, modelSwitch: null, scheduled: [] },
+			session: { id, projectDir: PROJECT, title: 'Notes', firstPrompt: null, claudeSessionId: claude, state: 'idle', stateSince: T0, lastActiveAt: T0, summary: null, tasks: null, memory: null, shells: [], model: null, effort: null, taskList: null, activity: null, permissionMode: 'plan', context: null, turnFrom: null, push: null, limit: null, apiError: null, modelSwitch: null, scheduled: [] },
 			needsTrust: true,
 		});
 		expect(claude).not.toBe(id);
@@ -2092,7 +2092,7 @@ describe('portSession', () => {
 		]);
 		expect(JSON.parse(readFileSync(settings, 'utf8'))).toEqual(hookSettings(SOCKET, null, join(dir, 'uploads')));
 		expect(response.result).toEqual({
-			session: { id: session.id, projectDir: OTHER_PROJECT, title: 'swarm-73', firstPrompt: null, claudeSessionId: OTHER, state: 'idle', stateSince: expect.any(Number), lastActiveAt: expect.any(Number), summary: null, tasks: null, memory: null, model: null, effort: null, taskList: null, activity: null, permissionMode: 'auto', context: null, turnFrom: null, push: null, limit: null, apiError: null, modelSwitch: null, scheduled: [] },
+			session: { id: session.id, projectDir: OTHER_PROJECT, title: 'swarm-73', firstPrompt: null, claudeSessionId: OTHER, state: 'idle', stateSince: expect.any(Number), lastActiveAt: expect.any(Number), summary: null, tasks: null, memory: null, shells: [], model: null, effort: null, taskList: null, activity: null, permissionMode: 'auto', context: null, turnFrom: null, push: null, limit: null, apiError: null, modelSwitch: null, scheduled: [] },
 			needsTrust: true,
 		});
 		expect(kills).toEqual([[4321, 'SIGTERM']]);
@@ -3698,8 +3698,8 @@ describe('restart', () => {
 
 		const after = await startHub(fakeTmux([`orfoni-${a.id}`]));
 		expect(await after.ok('listSessions', {})).toEqual([
-			{ id: a.id, projectDir: PROJECT, title: null, firstPrompt: null, claudeSessionId: a.claude, state: 'working', stateSince: T0 + 60_000, lastActiveAt: T0, summary: null, tasks: null, memory: null, model: null, effort: null, taskList: null, activity: null, permissionMode: null, context: null, turnFrom: null, push: null, limit: null, apiError: null, modelSwitch: null, scheduled: [] },
-			{ id: b.id, projectDir: PROJECT, title: null, firstPrompt: null, claudeSessionId: b.claude, state: 'offline', stateSince: T0 + 60_000, lastActiveAt: T0, summary: null, tasks: null, memory: null, model: null, effort: null, taskList: null, activity: null, permissionMode: null, context: null, turnFrom: null, push: null, limit: null, apiError: null, modelSwitch: null, scheduled: [] },
+			{ id: a.id, projectDir: PROJECT, title: null, firstPrompt: null, claudeSessionId: a.claude, state: 'working', stateSince: T0 + 60_000, lastActiveAt: T0, summary: null, tasks: null, memory: null, shells: [], model: null, effort: null, taskList: null, activity: null, permissionMode: null, context: null, turnFrom: null, push: null, limit: null, apiError: null, modelSwitch: null, scheduled: [] },
+			{ id: b.id, projectDir: PROJECT, title: null, firstPrompt: null, claudeSessionId: b.claude, state: 'offline', stateSince: T0 + 60_000, lastActiveAt: T0, summary: null, tasks: null, memory: null, shells: [], model: null, effort: null, taskList: null, activity: null, permissionMode: null, context: null, turnFrom: null, push: null, limit: null, apiError: null, modelSwitch: null, scheduled: [] },
 		]);
 	});
 
@@ -4376,6 +4376,36 @@ describe('session control', () => {
 			[`orfoni-${id}-sh1`, PROJECT, {}, ['/bin/zsh', '-l']],
 			[`orfoni-${id}-sh2`, PROJECT, {}, ['/bin/zsh', '-l']],
 		]);
+	});
+
+	test('the session reports its running shells at once, drops one that exits within 5 s, and numbers the next one after the highest still running', async () => {
+		const client = await startHub();
+		const { id } = await ready(client);
+		const other = await ready(client);
+		await client.ok('openShell', { sessionId: id });
+		expect(client.session(id)?.shells).toEqual([`=orfoni-${id}-sh1`]);
+		await client.ok('openShell', { sessionId: id });
+		expect(client.session(id)?.shells).toEqual([`=orfoni-${id}-sh1`, `=orfoni-${id}-sh2`]);
+		expect(client.session(other.id)?.shells).toEqual([]);
+
+		fake.live.delete(`orfoni-${id}-sh1`);
+		await vi.advanceTimersByTimeAsync(5000);
+		expect(client.session(id)?.shells).toEqual([`=orfoni-${id}-sh2`]);
+		expect(await client.ok('openShell', { sessionId: id })).toEqual({ target: `=orfoni-${id}-sh3` });
+		expect(client.session(id)?.shells).toEqual([`=orfoni-${id}-sh2`, `=orfoni-${id}-sh3`]);
+		expect(await client.ok('listSessions', {})).toEqual(expect.arrayContaining([expect.objectContaining({ id, shells: [`=orfoni-${id}-sh2`, `=orfoni-${id}-sh3`] })]));
+
+		await client.ok('stopSession', { sessionId: id });
+		expect(client.session(id)?.shells).toEqual([]);
+	});
+
+	test('a hub that starts while a session has shells running reports them', async () => {
+		const client = await startHub();
+		const { id } = await ready(client);
+		await untilRealTime(() => existsSync(join(dir, 'state.json')) && readFileSync(join(dir, 'state.json'), 'utf8').includes(id));
+		hub.close();
+		const after = await startHub(fakeTmux([`orfoni-${id}`, `orfoni-${id}-sh4`, `orfoni-${id}-sh2`, `orfoni-${id}-shell`]));
+		expect(await after.ok('listSessions', {})).toEqual([expect.objectContaining({ id, shells: [`=orfoni-${id}-sh2`, `=orfoni-${id}-sh4`] })]);
 	});
 
 	test('claude that exits before SessionStart takes the session offline within 5 s, and the next message starts it again', async () => {

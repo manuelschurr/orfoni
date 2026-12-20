@@ -42,6 +42,7 @@ export function summary(id: string, state: SessionStateKind = 'idle', changes: P
 		summary: null,
 		tasks: null,
 		memory: null,
+		shells: [],
 		model: null,
 		effort: null,
 		taskList: null,

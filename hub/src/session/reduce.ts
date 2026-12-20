@@ -28,6 +28,8 @@ export interface SessionModel {
 	taskList: TaskItem[];
 	pendingTaskCalls: PendingTaskCall[];
 	memory: PaneMemory | null;
+	// The numbers of the shells opened from the session that still run, in order, as the hub last read them from tmux. Closing a shell's tab in the app leaves it running, so this is how the app finds it again.
+	shells: number[];
 	statusLine: StatusLine | null;
 	// The model ID and effort Claude Code last reported, kept after it has exited and across a hub restart, so the session starts again on what it ran on.
 	ranOn: { model: string; effort: string | null } | null;
@@ -78,6 +80,7 @@ export type SessionInput =
 	| { kind: 'stopped'; at: number }
 	| { kind: 'summarized'; summary: Summary; at: number }
 	| { kind: 'memory_read'; memory: PaneMemory | null; at: number }
+	| { kind: 'shells_listed'; shells: number[]; at: number }
 	| { kind: 'status_line'; statusLine: StatusLine; at: number }
 	| { kind: 'activity'; activity: Activity | null; at: number }
 	| { kind: 'task_files'; claudeSessionId: ClaudeSessionId; taskList: TaskItem[]; at: number }
@@ -102,7 +105,7 @@ export function endsSession(event: HookEvent): boolean {
 }
 
 export function emptySession(at: number, claudeSessionId: ClaudeSessionId): SessionModel {
-	return { state: 'idle', stateSince: at, claudeSessionId, chat: [], firstPrompt: null, openRequests: [], viewing: false, chatStartedAt: null, summary: null, taskList: [], pendingTaskCalls: [], memory: null, statusLine: null, ranOn: null, activity: null, permissionMode: null, turnFrom: null, push: null, lastTurnEndedAt: null, lastViewedAt: null, lastActiveAt: at, limit: null, apiError: null, continues: 0, refusal: null, modelSwitch: null, continuing: false, scheduled: [] };
+	return { state: 'idle', stateSince: at, claudeSessionId, chat: [], firstPrompt: null, openRequests: [], viewing: false, chatStartedAt: null, summary: null, taskList: [], pendingTaskCalls: [], memory: null, shells: [], statusLine: null, ranOn: null, activity: null, permissionMode: null, turnFrom: null, push: null, lastTurnEndedAt: null, lastViewedAt: null, lastActiveAt: at, limit: null, apiError: null, continues: 0, refusal: null, modelSwitch: null, continuing: false, scheduled: [] };
 }
 
 export function unread({ lastTurnEndedAt, lastViewedAt }: Pick<SessionModel, 'lastTurnEndedAt' | 'lastViewedAt'>): boolean {
@@ -374,6 +377,8 @@ function step(model: SessionModel, input: SessionInput): SessionModel {
 			return { ...model, summary: input.summary };
 		case 'memory_read':
 			return readMemory(model, input.memory, at);
+		case 'shells_listed':
+			return input.shells.join() === model.shells.join() ? model : { ...model, shells: input.shells };
 		case 'status_line':
 			return leftSwitch(readStatusLine(model, input.statusLine), input.statusLine);
 		case 'activity':

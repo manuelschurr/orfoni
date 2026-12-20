@@ -228,6 +228,17 @@ function tmuxName(id: SessionId): string {
 	return `orfoni-${id}`;
 }
 
+function shellName(id: SessionId, shell: number): string {
+	return `${tmuxName(id)}-sh${shell}`;
+}
+
+// The numbers of the session's shells among these tmux sessions, in order.
+function shellNumbers(id: SessionId, names: Iterable<string>): number[] {
+	const prefix = `${tmuxName(id)}-sh`;
+	const numbers = new Set([...names].flatMap((name) => (name.startsWith(prefix) && /^[1-9]\d*$/.test(name.slice(prefix.length)) ? [Number(name.slice(prefix.length))] : [])));
+	return [...numbers].sort((a, b) => a - b);
+}
+
 // What a start of Claude Code runs on, each through the flag of the same name.
 type ClaudeSettings = Pick<Extract<ClientRequest, { method: 'startSession' }>, 'model' | 'effort' | 'permissionMode'>;
 
@@ -252,10 +263,10 @@ function reportedSettings(session: Session, { model, effort, permissionMode }: C
 
 function summary(session: Session): SessionSummary {
 	const { id, projectDir, title, model } = session;
-	return { id, projectDir, title, firstPrompt: model.firstPrompt, claudeSessionId: model.claudeSessionId, state: model.state, stateSince: model.stateSince, lastActiveAt: model.lastActiveAt, summary: model.summary, tasks: taskProgress(model), memory: model.memory, model: model.statusLine?.model ?? null, effort: model.statusLine?.effort ?? null, taskList: model.taskList.length === 0 ? null : model.taskList, activity: model.activity, permissionMode: model.permissionMode, context: model.statusLine?.context ?? null, turnFrom: model.turnFrom, push: model.push, limit: model.limit && { resetsAt: model.limit.resetsAt, continuesAt: model.limit.continueAt }, apiError: model.apiError && { continuesAt: model.apiError.continueAt }, modelSwitch: model.modelSwitch, scheduled: model.scheduled.map(shownScheduled) };
+	return { id, projectDir, title, firstPrompt: model.firstPrompt, claudeSessionId: model.claudeSessionId, state: model.state, stateSince: model.stateSince, lastActiveAt: model.lastActiveAt, summary: model.summary, tasks: taskProgress(model), memory: model.memory, shells: model.shells.map((shell) => sessionTarget(shellName(id, shell))), model: model.statusLine?.model ?? null, effort: model.statusLine?.effort ?? null, taskList: model.taskList.length === 0 ? null : model.taskList, activity: model.activity, permissionMode: model.permissionMode, context: model.statusLine?.context ?? null, turnFrom: model.turnFrom, push: model.push, limit: model.limit && { resetsAt: model.limit.resetsAt, continuesAt: model.limit.continueAt }, apiError: model.apiError && { continuesAt: model.apiError.continueAt }, modelSwitch: model.modelSwitch, scheduled: model.scheduled.map(shownScheduled) };
 }
 
-const SHOWN = ['state', 'firstPrompt', 'lastActiveAt', 'claudeSessionId', 'summary', 'taskList', 'memory', 'statusLine', 'activity', 'permissionMode', 'turnFrom', 'push', 'limit', 'apiError', 'modelSwitch', 'scheduled'] as const satisfies (keyof SessionModel)[];
+const SHOWN = ['state', 'firstPrompt', 'lastActiveAt', 'claudeSessionId', 'summary', 'taskList', 'memory', 'shells', 'statusLine', 'activity', 'permissionMode', 'turnFrom', 'push', 'limit', 'apiError', 'modelSwitch', 'scheduled'] as const satisfies (keyof SessionModel)[];
 const STORED = ['claudeSessionId', 'firstPrompt', 'summary', 'taskList', 'lastTurnEndedAt', 'lastViewedAt', 'lastActiveAt', 'limit', 'apiError', 'modelSwitch', 'ranOn', 'permissionMode', 'scheduled'] as const satisfies (keyof SessionModel)[];
 
 function changed(fields: readonly (keyof SessionModel)[], before: SessionModel, after: SessionModel): boolean {
@@ -460,7 +471,7 @@ export class Hub {
 		const now = Date.now();
 		state.sessions.forEach(({ id, projectDir, title, claudeSessionId, createdAt, summary, taskList, lastViewedAt, modelSwitch, ranOn, permissionMode, scheduled }, index) => {
 			const { state: kind, lastTurnEndedAt, lastActiveAt, halt } = restored[index] ?? { state: 'offline', lastTurnEndedAt: null, lastActiveAt: createdAt, halt: NO_HALT };
-			const model: SessionModel = { ...emptySession(now, claudeSessionId), firstPrompt: firstPrompts[index] ?? null, summary, taskList: taskFiles[index] ?? taskList, lastTurnEndedAt, lastViewedAt, lastActiveAt, modelSwitch, ranOn, permissionMode, scheduled, state: kind, ...halt };
+			const model: SessionModel = { ...emptySession(now, claudeSessionId), firstPrompt: firstPrompts[index] ?? null, shells: shellNumbers(id, running), summary, taskList: taskFiles[index] ?? taskList, lastTurnEndedAt, lastViewedAt, lastActiveAt, modelSwitch, ranOn, permissionMode, scheduled, state: kind, ...halt };
 			const claude: ClaudeProcess = model.state === 'offline' ? { kind: 'exited' } : { kind: 'running', inputReadyAt: 0 };
 			hub.sessions.set(id, { id, projectDir, title, createdAt, model, claude });
 		});
@@ -1121,6 +1132,7 @@ export class Hub {
 
 	private async stop(session: Session): Promise<void> {
 		await this.killTmux((name) => name === tmuxName(session.id) || name.startsWith(`${tmuxName(session.id)}-sh`));
+		this.apply(session, { kind: 'shells_listed', shells: [], at: Date.now() });
 		this.paneExited(session);
 		this.apply(session, { kind: 'stopped', at: Date.now() });
 	}
@@ -1195,13 +1207,12 @@ export class Hub {
 	}
 
 	private async openShell(session: Session): Promise<string> {
-		const prefix = `${tmuxName(session.id)}-sh`;
-		const numbers = (await this.options.tmux.listSessions()).flatMap((pane) => {
-			const n = pane.name.startsWith(prefix) ? Number(pane.name.slice(prefix.length)) : NaN;
-			return Number.isInteger(n) ? [n] : [];
-		});
-		const name = `${prefix}${Math.max(0, ...numbers) + 1}`;
+		const panes = await this.options.tmux.listSessions();
+		const shell = Math.max(0, ...shellNumbers(session.id, panes.map((pane) => pane.name))) + 1;
+		const name = shellName(session.id, shell);
 		await this.options.tmux.newSession(name, session.projectDir, {}, [this.options.shell, '-l']);
+		const running = shellNumbers(session.id, panes.filter((pane) => !pane.paneDead).map((pane) => pane.name));
+		if (this.sessions.get(session.id) === session) this.apply(session, { kind: 'shells_listed', shells: [...running, shell], at: Date.now() });
 		return name;
 	}
 
@@ -1236,6 +1247,7 @@ export class Hub {
 			running = new Map((await this.options.tmux.listSessions()).filter((pane) => !pane.paneDead).map((pane) => [pane.name, pane.panePid]));
 			for (const session of this.sessions.values()) {
 				if (!running.has(tmuxName(session.id)) && expectsTmux(session.claude, listedAt)) this.paneExited(session);
+				this.apply(session, { kind: 'shells_listed', shells: shellNumbers(session.id, running.keys()), at: listedAt });
 			}
 		} catch (error) {
 			this.options.log(`orfoni-hub: listing tmux panes failed: ${(error as Error).message}`);
