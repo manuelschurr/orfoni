@@ -111,6 +111,14 @@ type ToolItem = Extract<ChatItem, { kind: 'tool' }>;
 type AssistantItem = Extract<ChatItem, { kind: 'assistant' }>;
 type AssistantText = Extract<HookEvent, { type: 'assistant_text' }>;
 
+export function waitsOnYou(state: SessionStateKind): boolean {
+	return state === 'needs_approval' || state === 'needs_answer';
+}
+
+export function inTurn(state: SessionStateKind): boolean {
+	return state === 'working' || waitsOnYou(state);
+}
+
 export function endsSession(event: HookEvent): boolean {
 	return event.type === 'session_end' && event.reason !== 'clear' && event.reason !== 'resume';
 }
@@ -277,8 +285,7 @@ function closeRequest(model: SessionModel, requestId: RequestId, outcome: Reques
 		openRequests,
 		chat: model.chat.map((item) => ('requestId' in item && item.requestId === requestId ? ({ ...item, status: outcome } as ChatItem) : item)),
 	};
-	const waiting = model.state === 'needs_approval' || model.state === 'needs_answer';
-	return waiting && openRequests.length === 0 ? enter(next, after, at) : next;
+	return waitsOnYou(model.state) && openRequests.length === 0 ? enter(next, after, at) : next;
 }
 
 function withTasks(model: SessionModel, event: HookEvent): SessionModel {
@@ -335,7 +342,9 @@ function step(model: SessionModel, input: SessionInput): SessionModel {
 					const yours = items[0]?.kind === 'user';
 					// A message from you starts the count of continues and the models a refused message went to afresh, and the hub's own continue does not.
 					const fromYou = yours && !model.continuing;
-					return enter({ ...model, chat: [...model.chat, ...items], firstPrompt: model.firstPrompt ?? namingPrompt(items), turnFrom: yours ? 'you' : 'task', lastActiveAt: at, continues: fromYou ? 0 : model.continues, refusal: fromYou ? null : model.refusal, continuing: false }, 'working', at);
+					// Claude Code also hands Claude a report that comes in while it works, and the turn stays with whoever started it.
+					const turnFrom = yours ? 'you' : inTurn(model.state) ? model.turnFrom : 'task';
+					return enter({ ...model, chat: [...model.chat, ...items], firstPrompt: model.firstPrompt ?? namingPrompt(items), turnFrom, lastActiveAt: at, continues: fromYou ? 0 : model.continues, refusal: fromYou ? null : model.refusal, continuing: false }, 'working', at);
 				}
 				case 'assistant_text':
 					return readText(model, event, at);

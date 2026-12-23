@@ -55,7 +55,7 @@ import { heldUploads, newScheduled, nextScheduled, NO_UPLOADS, shownScheduled, t
 import { sentCall } from './send-user-file.js';
 import { SentCopies } from './sent-copies.js';
 import { noticesOf, titleOf } from './session/notices.js';
-import { emptySession, endsSession, namingPrompt, reduce, unread, type SessionInput, type SessionModel } from './session/reduce.js';
+import { emptySession, endsSession, inTurn, namingPrompt, reduce, unread, waitsOnYou, type SessionInput, type SessionModel } from './session/reduce.js';
 import { taskProgress } from './session/tasks.js';
 import { hookSettings, originalStatusLine } from './settings.js';
 import { parseStatusLine, StatusLineParseError, type StatusLine } from './status-line.js';
@@ -271,14 +271,6 @@ const STORED = ['claudeSessionId', 'firstPrompt', 'summary', 'taskList', 'lastTu
 
 function changed(fields: readonly (keyof SessionModel)[], before: SessionModel, after: SessionModel): boolean {
 	return fields.some((field) => before[field] !== after[field]);
-}
-
-function waitsOnYou(state: SessionStateKind): boolean {
-	return state === 'needs_approval' || state === 'needs_answer';
-}
-
-function inTurn(state: SessionStateKind): boolean {
-	return state === 'working' || waitsOnYou(state);
 }
 
 function wantsSummary(before: SessionModel, after: SessionModel, input: SessionInput): boolean {

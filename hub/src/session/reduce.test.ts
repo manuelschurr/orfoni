@@ -65,6 +65,17 @@ describe('reduce', () => {
 		expect(run(started, hook('prompt', { text }, 2), hook('stop', { lastAssistantMessage: 'It said pong.' }, 3))).toMatchObject({ state: 'idle', lastTurnEndedAt: null });
 	});
 
+	// Claude Code hands Claude a report that comes in while it works in the middle of the turn, so the answer to your message is still to come.
+	test('a turn you started stays yours when a subagent or a background task reports in the middle of it', () => {
+		const report = '<agent-message from="a02d9d2fbddd153bb">\n[Subagent hand-back] The report follows:\n  Two of the three pages were read.\n</agent-message>';
+		const notice = '<task-notification>\n<task-id>b1</task-id>\n<summary>Build finished</summary>\n</task-notification>';
+		for (const text of [report, notice]) {
+			const reported = run(started, prompted, hook('prompt', { text }, 3));
+			expect(reported).toMatchObject({ state: 'working', turnFrom: 'you' });
+			expect(reduce(reported, hook('stop', { lastAssistantMessage: null }, 4))).toMatchObject({ state: 'answered', lastTurnEndedAt: 4 });
+		}
+	});
+
 	// The list shows how long a session has been quiet, which a restart, opening it, an approval answered or Claude Code exiting says nothing about.
 	test('the last activity moves with a message to Claude, a finished reply, a request, and the end of a turn, and with nothing else', () => {
 		const approvalId = RequestId.parse('r-active');
