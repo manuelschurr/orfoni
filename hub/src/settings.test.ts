@@ -46,7 +46,7 @@ describe('hookSettings', () => {
 
 	it('posts to the hub through its Unix socket, never through a TCP port', () => {
 		expect(entry('Stop').command).toBe(
-			`curl -sS -m 5 --unix-socket '${SOCKET}' --data-binary @- -H 'Content-Type: application/json' -H "X-Orfoni-Session: $ORFONI_SESSION" http://localhost/hook 2>/dev/null || true`,
+			`curl -sS -m 30 --unix-socket '${SOCKET}' --data-binary @- -H 'Content-Type: application/json' -H "X-Orfoni-Session: $ORFONI_SESSION" http://localhost/hook 2>/dev/null || true`,
 		);
 	});
 
@@ -55,9 +55,10 @@ describe('hookSettings', () => {
 		expect(command).toContain(`--unix-socket '/run/it'\\''s here/hooks.sock'`);
 	});
 
-	it('gives MessageDisplay two seconds and every other hook but PermissionRequest five', () => {
+	// On a busy machine a hook took over 5 s to start and post 9 times from 2026-12-09 to 2026-12-23, and what a hook that is cut off carries never reaches the hub.
+	it('gives MessageDisplay, which holds back the terminal, ten seconds and every other hook but PermissionRequest thirty', () => {
 		for (const hook of Object.keys(settings.hooks)) {
-			const expected = hook === 'MessageDisplay' ? 2 : hook === 'PermissionRequest' ? 3600 : 5;
+			const expected = hook === 'MessageDisplay' ? 10 : hook === 'PermissionRequest' ? 3600 : 30;
 			const { timeout, command } = entry(hook);
 			expect(timeout).toBe(expected);
 			expect(command).toContain(`-m ${expected} `);

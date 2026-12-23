@@ -2,20 +2,21 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { z } from 'zod';
 
+// In seconds. The hub answers at once, so only starting curl takes time, and on a busy machine that took over 5 s (measured 2026-12-23). What a hook that is cut off carries never reaches the hub. Claude Code shows no text before its MessageDisplay hook has returned, so that one gets Claude Code's own default for it.
 const HOOK_TIMEOUTS = {
-	SessionStart: 5,
-	SessionEnd: 5,
-	UserPromptSubmit: 5,
-	MessageDisplay: 2,
-	PreToolUse: 5,
-	PostToolUse: 5,
-	PostToolUseFailure: 5,
+	SessionStart: 30,
+	SessionEnd: 30,
+	UserPromptSubmit: 30,
+	MessageDisplay: 10,
+	PreToolUse: 30,
+	PostToolUse: 30,
+	PostToolUseFailure: 30,
 	PermissionRequest: 3600,
-	TaskCreated: 5,
-	TaskCompleted: 5,
-	Stop: 5,
-	StopFailure: 5,
-	Notification: 5,
+	TaskCreated: 30,
+	TaskCompleted: 30,
+	Stop: 30,
+	StopFailure: 30,
+	Notification: 30,
 } as const;
 
 function shellQuote(text: string): string {
