@@ -18,4 +18,5 @@ systemctl --user daemon-reload
 systemctl --user enable orfoni-tmux.service orfoni-hub.service
 # Restarting the tmux server would end every session, so it is only ever started.
 systemctl --user start orfoni-tmux.service
+tmux -L orfoni source-file "$HOME/.config/orfoni/tmux.conf"
 systemctl --user restart orfoni-hub.service

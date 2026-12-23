@@ -225,6 +225,33 @@ describe('createTmux', () => {
 		}
 	});
 
+	// A pane of a second tmux server stands in for the app's terminal: what is typed into it reaches the first server as from any client.
+	it('scrolls a shell with the keys the app sends for the wheel, a line for each, and returns to the prompt before the next key', async () => {
+		const [socket, screenSocket] = [`orfoni-test-${randomUUID()}`, `orfoni-test-${randomUUID()}`];
+		const [run, onScreen] = [runTmux(socket), runTmux(screenSocket)];
+		const [up, down, leave] = ['\x1b[5;30~', '\x1b[6;30~', '\x1b[7;30~'];
+		const shell = '=orfoni-abc-sh1:';
+		const type = (text: string) => onScreen(['send-keys', '-t', '=app:', '-l', text]);
+		const position = async () => (await run(['display-message', '-p', '-t', shell, '#{pane_in_mode} #{scroll_position}'])).trim();
+		await run(['-f', fileURLToPath(new URL('../tmux.conf', import.meta.url)), 'new-session', '-d', '-s', 'orfoni-abc-sh1', '-x', '80', '-y', '20', '--', 'sh', '-c', 'seq 1 200; exec cat']);
+		try {
+			await onScreen(['new-session', '-d', '-s', 'app', '-x', '80', '-y', '20', '--', 'env', '-u', 'TMUX', 'tmux', '-L', socket, 'attach', '-t', '=orfoni-abc-sh1']);
+			await vi.waitFor(async () => expect((await run(['list-clients'])).trim()).not.toBe(''), 5000);
+			await type(up.repeat(30));
+			await vi.waitFor(async () => expect(await position()).toBe('1 30'), 5000);
+			await type(down.repeat(10));
+			await vi.waitFor(async () => expect(await position()).toBe('1 20'), 5000);
+			await type(`${leave}typed`);
+			await vi.waitFor(async () => expect((await run(['capture-pane', '-p', '-t', shell])).trimEnd().split('\n').at(-1)).toBe('typed'), 5000);
+			expect(await position()).toBe('0');
+		} finally {
+			for (const [server, name] of [[onScreen, screenSocket], [run, socket]] as const) {
+				await server(['kill-server']);
+				rmSync(join(process.env.TMUX_TMPDIR ?? '/tmp', `tmux-${process.getuid?.()}`, name), { force: true });
+			}
+		}
+	}, 25_000);
+
 	it('never reaches a session whose name only starts with the target, as a shell named orfoni-<id>-sh1 does', async () => {
 		const socket = `orfoni-test-${randomUUID()}`;
 		const run = runTmux(socket);
