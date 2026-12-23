@@ -102,6 +102,15 @@ describe('failedTurn', () => {
 		expect(await failedTurn(path)).toEqual({ kind: 'limit', resetsAt: Date.parse('2026-10-15T11:00:00.000Z') });
 	});
 
+	// The entries Claude Code 2.1.354 wrote on 2026-12-23 for a message sent after the login had expired, and Claude Code 2.1.341 for a connection lost mid-response. Both carry details of their own where a limit has its reset time.
+	test('a turn that failed on an expired login or a lost connection failed, whatever details its entry carries', async () => {
+		const failed = (error: string, apiErrorParams: object, text: string) => ({ ...fiveHour, error, apiError: undefined, apiErrorParams, quotaLimits: undefined, message: { ...fiveHour.message, content: [{ type: 'text', text }] } });
+		write(reply, prompt, failed('authentication_failed', { login_expired: true }, 'Login expired · Sign in again to continue'));
+		expect(await failedTurn(path)).toEqual({ kind: 'other' });
+		write(reply, prompt, failed('server_error', { connection: 'network', stream_cut_line: 'API Error: Connection lost mid-response.' }, 'API Error: Connection lost mid-response.'));
+		expect(await failedTurn(path)).toEqual({ kind: 'other' });
+	});
+
 	test('a rate limit that names no reset is a limit without a reset time', async () => {
 		write(prompt, { ...fiveHour, apiErrorParams: undefined, quotaLimits: undefined });
 		expect(await failedTurn(path)).toEqual({ kind: 'limit', resetsAt: null });

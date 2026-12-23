@@ -13,13 +13,13 @@ const TAIL_BYTES = 256 * 1024;
 
 const Reset = z.object({ resetsAt: z.number() });
 
-// Claude Code ends a turn that ran into a plan limit with an assistant entry of its own, which carries error "rate_limit" and the limit's reset time in seconds since the epoch: under quotaLimits from 2.1.265 on, and also under apiErrorParams from 2.1.319 on. It ends a turn that a model refused the same way, with error "invalid_request", stop_reason "refusal" and the model's ID under refusingModel (seen from 2.1.325 to 2.1.337). The hooks and the Agent SDK's transcript reader leave all of these out.
+// Claude Code ends a turn that ran into a plan limit with an assistant entry of its own, which carries error "rate_limit" and the limit's reset time in seconds since the epoch: under quotaLimits from 2.1.265 on, and also under apiErrorParams from 2.1.319 on, where other errors keep details of their own. It ends a turn that a model refused the same way, with error "invalid_request", stop_reason "refusal" and the model's ID under refusingModel (seen from 2.1.325 to 2.1.337). The hooks and the Agent SDK's transcript reader leave all of these out.
 const Entry = z.object({
 	type: z.enum(['assistant', 'user']),
 	isSidechain: z.boolean().optional(),
 	message: z.object({ stop_reason: z.string().nullish() }).optional(),
 	error: z.string().optional(),
-	apiErrorParams: z.object({ rate_limit_info: z.unknown() }).optional(),
+	apiErrorParams: z.object({ rate_limit_info: z.unknown().optional() }).optional(),
 	quotaLimits: z.unknown().optional(),
 });
 const Refusal = z.object({ message: z.object({ stop_reason: z.literal('refusal') }), refusingModel: z.string() });
