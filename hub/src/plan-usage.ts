@@ -22,6 +22,11 @@ export class PlanUsage {
 		return fiveHour === null && sevenDay === null ? null : { fiveHour: fiveHour?.window ?? null, sevenDay: sevenDay?.window ?? null };
 	}
 
+	// When a Claude Code last heard of a 5-hour window, as far as the hub knows.
+	get fiveHourSeenAt(): number | null {
+		return this.known.fiveHour?.seenAt ?? null;
+	}
+
 	// The hub starts a Claude Code, which has reported nothing yet.
 	started(sessionId: SessionId): void {
 		this.lastReports.set(sessionId, { fiveHour: null, sevenDay: null });

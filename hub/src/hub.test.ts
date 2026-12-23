@@ -3312,6 +3312,18 @@ describe('window start', () => {
 		expect(await automation(client)).toMatchObject({ lastWindowStart: { problem: null } });
 	});
 
+	// On 2026-12-23 the app went on showing the failure of a login that had expired overnight for hours after the login was renewed.
+	test('a start that failed is no longer shown once a session reports a window, since what failed it has passed', async () => {
+		const client = await startHub();
+		const { id } = await ready(client);
+		exchange = () => ({ plan: { fiveHour: null, sevenDay: null }, problem: 'Failed to authenticate: this login reached its time limit', limited: false });
+		await client.ok('setPlanSettings', { startWindowAt });
+		await vi.advanceTimersByTimeAsync(6 * HOUR);
+		expect(await automation(client)).toMatchObject({ nextWindowStartAt: START_AT + 24 * HOUR, lastWindowStart: { resetsAt: null, problem: 'Failed to authenticate: this login reached its time limit' } });
+		hub.status(id, statusLine({ rate_limits: { five_hour: { used_percentage: 1, resets_at: (Date.now() + 5 * HOUR) / 1000 } } }));
+		expect(await automation(client)).toMatchObject({ nextWindowStartAt: START_AT + 24 * HOUR, lastWindowStart: null });
+	});
+
 	test('a start the plan limit refuses says so and is not tried again that day when the limit names no reset', async () => {
 		const client = await startHub();
 		exchange = () => ({ plan: { fiveHour: null, sevenDay: null }, problem: "You've hit your weekly limit", limited: true });

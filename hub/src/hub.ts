@@ -1291,12 +1291,14 @@ export class Hub {
 	private automation(): PlanAutomation {
 		const next = this.nextWindowStart();
 		const last = this.lastWindowStart;
+		// A window that Claude Code heard of after a start failed shows that the cause has passed, as when you signed in again after the login expired.
+		const passed = last !== null && last.resetsAt === null && (this.planUsage.fiveHourSeenAt ?? 0) > last.at;
 		return {
 			settings: { ...this.planSettings },
 			timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
 			// A start that is due runs within half a minute.
 			nextWindowStartAt: next === null ? null : Math.max(next, Date.now()),
-			lastWindowStart: last && { at: last.at, started: last.started, resetsAt: last.resetsAt, problem: last.problem },
+			lastWindowStart: last && !passed ? { at: last.at, started: last.started, resetsAt: last.resetsAt, problem: last.problem } : null,
 		};
 	}
 
