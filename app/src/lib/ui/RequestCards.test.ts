@@ -78,3 +78,26 @@ test('cards that are no longer pending show their outcome and no buttons', async
 	expect(screen.getByText('Withdrawn')).toBeTruthy();
 	expect(screen.queryAllByRole('button', { name: /Approve|Reject/ })).toEqual([]);
 });
+
+test('a plan up for your comments takes one, keeps the form closed for the next, and starts', async () => {
+	const { client, transport } = await connectedClient([summary('a1')]);
+	render(PlanCard, { client, item: { kind: 'plan', requestId, plan: '1. Write c.txt', status: 'pending', review: true } });
+	await fireEvent.click(screen.getByRole('button', { name: 'Comment' }));
+	expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Send comment' }).disabled).toBe(true);
+	await fireEvent.input(screen.getByLabelText('What should change?'), { target: { value: ' shorter ' } });
+	await fireEvent.click(screen.getByRole('button', { name: 'Send comment' }));
+	expect(transport.requests('decide')).toMatchObject([{ requestId: 'r1', decision: { type: 'reject_plan', feedback: 'shorter' } }]);
+	transport.respond('decide', { outcome: 'rejected' });
+	await fireEvent.click(await screen.findByRole('button', { name: 'Comment' }));
+	expect(screen.getByLabelText<HTMLTextAreaElement>('What should change?').value).toBe('');
+	await fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+	await fireEvent.click(screen.getByRole('button', { name: 'Start' }));
+	expect(transport.requests('decide').at(-1)).toMatchObject({ requestId: 'r1', decision: { type: 'approve_plan' } });
+});
+
+test.each([['approved', 'Started'], ['withdrawn', 'Revised']] as const)('a plan that was up for your comments and is %s says %s', async (status, says) => {
+	const { client } = await connectedClient([summary('a1')]);
+	render(PlanCard, { client, item: { kind: 'plan', requestId, plan: '1. Write c.txt', status, review: true } });
+	expect(screen.getByText(says)).toBeTruthy();
+	expect(screen.queryAllByRole('button')).toEqual([]);
+});

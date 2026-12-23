@@ -8,13 +8,20 @@
 	let feedback = $state('');
 	let busy = $state(false);
 	let error = $state<string | null>(null);
-	const outcome = { pending: '', approved: 'Approved', rejected: 'Rejected', withdrawn: 'Withdrawn' } as const;
+	// A plan up for comments takes several of them and stays open, where the plan of plan mode takes one answer.
+	const words = $derived(
+		item.review
+			? { approve: 'Start', reject: 'Comment', send: 'Send comment', outcome: { pending: '', approved: 'Started', rejected: 'Rejected', withdrawn: 'Revised' } }
+			: { approve: 'Approve plan', reject: 'Reject', send: 'Reject plan', outcome: { pending: '', approved: 'Approved', rejected: 'Rejected', withdrawn: 'Withdrawn' } },
+	);
 
 	async function decide(decision: Decision): Promise<void> {
 		busy = true;
 		error = null;
 		try {
 			await client.decide(item.requestId, decision);
+			rejecting = false;
+			feedback = '';
 		} catch (e) {
 			error = (e as Error).message;
 		} finally {
@@ -26,7 +33,7 @@
 <article class="request" data-pending={item.status === 'pending'} aria-label="Plan from Claude">
 	<p class="request-head">
 		<span>Claude's plan</span>
-		{#if item.status !== 'pending'}<span class="outcome" data-outcome={item.status}>{outcome[item.status]}</span>{/if}
+		{#if item.status !== 'pending'}<span class="outcome" data-outcome={item.status}>{words.outcome[item.status]}</span>{/if}
 	</p>
 	<div class="plan"><Markdown text={item.plan} /></div>
 	{#if item.status === 'pending' && rejecting}
@@ -35,13 +42,13 @@
 			<textarea class="field" rows="3" bind:value={feedback}></textarea>
 		</label>
 		<div class="request-actions">
-			<button class="btn btn-danger" disabled={busy} onclick={() => decide({ type: 'reject_plan', feedback: feedback.trim() || undefined })}>Reject plan</button>
+			<button class="btn {item.review ? 'btn-primary' : 'btn-danger'}" disabled={busy || (item.review && feedback.trim() === '')} onclick={() => decide({ type: 'reject_plan', feedback: feedback.trim() || undefined })}>{words.send}</button>
 			<button class="btn btn-quiet" disabled={busy} onclick={() => (rejecting = false)}>Cancel</button>
 		</div>
 	{:else if item.status === 'pending'}
 		<div class="request-actions">
-			<button class="btn btn-primary" disabled={busy} onclick={() => decide({ type: 'approve_plan' })}>Approve plan</button>
-			<button class="btn" disabled={busy} onclick={() => (rejecting = true)}>Reject</button>
+			<button class="btn btn-primary" disabled={busy} onclick={() => decide({ type: 'approve_plan' })}>{words.approve}</button>
+			<button class="btn" disabled={busy} onclick={() => (rejecting = true)}>{words.reject}</button>
 		</div>
 	{/if}
 	{#if error}<p class="error" role="alert">{error}</p>{/if}
