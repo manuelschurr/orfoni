@@ -1,15 +1,20 @@
 import { connect } from 'node:net';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import { getSessionMessages, listSessions } from '@anthropic-ai/claude-agent-sdk';
 import { askAside } from './aside.js';
 import { listenClients } from './client-server.js';
 import { listCommands, listModels } from './commands.js';
 import { listenHooks } from './hook-server.js';
 import { Hub } from './hub.js';
+import { heldSocket } from './socket.js';
 import { claudeClient, readApiKey, SUMMARY_MODEL } from './summaries.js';
 import { createTmux, runTmux } from './tmux.js';
 import { startWindow } from './window-start.js';
+
+// A permission request is held until you answer, so a stopping hub gives the hooks it already took this long and no longer.
+const STOP_WAIT_MS = 1000;
 
 function runtimePath(name: string): string {
 	return join(process.env.XDG_RUNTIME_DIR ?? `/run/user/${process.getuid?.() ?? 0}`, 'orfoni', name);
@@ -19,7 +24,7 @@ async function daemon(): Promise<void> {
 	const log = (line: string) => console.error(line);
 	const hookSocket = runtimePath('hooks.sock');
 	const stateDir = join(process.env.XDG_STATE_HOME ?? join(homedir(), '.local/state'), 'orfoni');
-	const hub = await Hub.start({
+	const starting = Hub.start({
 		tmux: createTmux(runTmux(process.env.ORFONI_TMUX_SOCKET ?? 'orfoni')),
 		hookSocket,
 		stateDir,
@@ -45,11 +50,17 @@ async function daemon(): Promise<void> {
 		taskTools: process.env.ORFONI_TASK_TOOLS !== '0',
 		log,
 	});
-	await listenHooks(hub, hookSocket, log);
+	const hooks = await listenHooks(starting, hookSocket, log, heldSocket(process.env, process.pid));
+	const hub = await starting;
 	const clientSocket = runtimePath('hub.sock');
 	await listenClients(hub, clientSocket);
 	log(`orfoni-hub: hooks on ${hookSocket}, clients on ${clientSocket}`);
-	for (const signal of ['SIGTERM', 'SIGINT'] as const) process.on(signal, () => process.exit(0));
+	const stop = async () => {
+		await Promise.race([new Promise((resolve) => hooks.close(resolve)), delay(STOP_WAIT_MS)]);
+		await hub.saved();
+		process.exit(0);
+	};
+	for (const signal of ['SIGTERM', 'SIGINT'] as const) process.once(signal, () => void stop());
 }
 
 function bridge(): void {

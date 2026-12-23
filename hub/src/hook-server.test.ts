@@ -23,16 +23,16 @@ async function serve(answer: () => Promise<HookResponse>, path = socketPath(), s
 	calls = [];
 	statusLines = [];
 	server = await listenHooks(
-		{
-			hook: (header, body, closed) => {
+		Promise.resolve({
+			hook: (header: string | undefined, body: unknown, closed: AbortSignal | undefined) => {
 				calls.push({ header, body, closed });
 				return answer();
 			},
-			status: (header, text) => {
+			status: (header: string | undefined, text: string) => {
 				statusLines.push({ header, text });
 				status(header, text);
 			},
-		},
+		}),
 		path,
 		(line) => logs.push(line),
 	);
@@ -225,4 +225,31 @@ describe('status line', () => {
 		expect(statusLines).toEqual([{ header: undefined, text: input }]);
 		expect(logs).toEqual([expect.stringContaining('broken')]);
 	});
+});
+
+// Reading the transcripts of 34 sessions took the hub up to a minute at its start on 2026-12-23, and what they reported meanwhile was refused.
+test('takes hooks while the hub still starts: Claude Code goes on at once, and the hub gets them in order with the time each came', async () => {
+	const path = socketPath();
+	const got: { body: unknown; at: number }[] = [];
+	let ready = (_hub: Parameters<typeof listenHooks>[0] extends Promise<infer H> ? H : never) => {};
+	server = await listenHooks(new Promise((resolve) => (ready = resolve)), path, () => {});
+	const before = Date.now();
+	for (const n of [1, 2, 3]) expect(await runHookCommand(path, 'Stop', { hook_event_name: 'Stop', n })).toBe('');
+	const answered = Date.now();
+	const approval = runHookCommand(path, 'PermissionRequest', { hook_event_name: 'PermissionRequest', n: 4 });
+	await new Promise((resolve) => setTimeout(resolve, 300));
+	expect(got).toEqual([]);
+	ready({
+		hook: async (_header, body, _closed, at) => {
+			got.push({ body, at: at! });
+			return { hookSpecificOutput: { hookEventName: 'PermissionRequest', decision: { behavior: 'allow' } } };
+		},
+		status: () => {},
+	});
+	expect(JSON.parse(await approval)).toEqual({ hookSpecificOutput: { hookEventName: 'PermissionRequest', decision: { behavior: 'allow' } } });
+	expect(got.map(({ body }) => (body as { n: number }).n)).toEqual([1, 2, 3, 4]);
+	for (const { at } of got.slice(0, 3)) {
+		expect(at).toBeGreaterThanOrEqual(before);
+		expect(at).toBeLessThanOrEqual(answered);
+	}
 });

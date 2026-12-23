@@ -945,6 +945,27 @@ describe('a plan for your comments', () => {
 	});
 });
 
+test('a hook the hub takes later than it came counts from when it came, so the chat shows nothing twice', async () => {
+	const client = await startHub();
+	const { id, claude } = await ready(client);
+	const cameAt = Date.now();
+	transcripts.set(claude, [{ type: 'assistant', uuid: 'a1', timestamp: new Date(cameAt + 500).toISOString(), message: { role: 'assistant', content: [{ type: 'text', text: 'pong' }] } }] as unknown as SessionMessage[]);
+	await vi.advanceTimersByTimeAsync(40_000);
+	await hub.hook(id, body('MessageDisplay', claude, { index: 0, final: true, delta: 'pong' }), undefined, cameAt);
+	const { chat } = (await client.ok('openSession', { sessionId: id })) as { chat: ChatItem[] };
+	expect(chat.map((item) => item.kind === 'assistant' && item.text)).toEqual(['pong']);
+});
+
+test('a request answered in the terminal before the hub could take it does not stay open', async () => {
+	const client = await startHub();
+	const { id, claude } = await ready(client);
+	void hub.hook(id, body('PermissionRequest', claude, { tool_name: 'Bash', tool_input: { command: 'ls' } }), AbortSignal.abort());
+	const { chat } = (await client.ok('openSession', { sessionId: id })) as { chat: ChatItem[] };
+	expect(chat.filter((item) => item.kind === 'approval' && item.status === 'pending')).toEqual([]);
+	const sessions = (await client.ok('listSessions')) as { id: string; state: string }[];
+	expect(sessions.find((session) => session.id === id)!.state).not.toBe('needs_approval');
+});
+
 describe('requests', () => {
 	test('a PermissionRequest shows an approval and holds the hook until a client allows it', async () => {
 		const client = await startHub();

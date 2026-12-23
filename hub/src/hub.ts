@@ -499,7 +499,8 @@ export class Hub {
 		};
 	}
 
-	async hook(sessionHeader: string | undefined, body: unknown, closed?: AbortSignal): Promise<HookResponse> {
+	// at is when the hook came, which is well before now when it came while the hub started.
+	async hook(sessionHeader: string | undefined, body: unknown, closed?: AbortSignal, at = Date.now()): Promise<HookResponse> {
 		const session = this.known(sessionHeader);
 		if (!session) {
 			this.options.log(`orfoni-hub: dropped a hook for unknown session ${sessionHeader ?? '(no X-Orfoni-Session header)'}`);
@@ -520,19 +521,19 @@ export class Hub {
 		}
 		// Every hook Claude Code sends carries the mode, and one the hub drops changes nothing.
 		const mode = HookPermissionMode.safeParse(body);
-		if (mode.success) this.apply(session, { kind: 'permission_mode', mode: mode.data.permission_mode, at: Date.now() });
-		if (event.type === 'permission_request') return this.openRequest(session, event, closed);
-		if (event.type === 'tool_end' && holdsResponse(body)) await this.receiveAfterKeepingCopies(session, event);
+		if (mode.success) this.apply(session, { kind: 'permission_mode', mode: mode.data.permission_mode, at });
+		if (event.type === 'permission_request') return this.openRequest(session, event, closed, at);
+		if (event.type === 'tool_end' && holdsResponse(body)) await this.receiveAfterKeepingCopies(session, event, at);
 		else if (event.type === 'stop_failure') void this.receiveFailure(session, event);
-		else this.receive(session, event);
+		else this.receive(session, event, at);
 		if (event.type === 'stop') void this.readPlanNote(session, event);
 		return {};
 	}
 
-	private async receiveAfterKeepingCopies(session: Session, event: ToolEnd): Promise<void> {
+	private async receiveAfterKeepingCopies(session: Session, event: ToolEnd, at: number): Promise<void> {
 		const call = sentCall(event.input, event.output, event.cwd ?? session.projectDir);
 		if (call) await this.sent.keep(event.toolUseId, call);
-		if (this.sessions.get(session.id) === session) this.receive(session, event);
+		if (this.sessions.get(session.id) === session) this.receive(session, event, at);
 	}
 
 	// Claude Code reruns the status line every 10 s, so each problem with it is logged once.
@@ -1397,7 +1398,7 @@ export class Hub {
 			if (this.sessions.get(session.id) !== session || session.lastPrompt !== lastPrompt || !inTurn(session.model.state)) return;
 			turn = read;
 		}
-		this.receive(session, event);
+		this.receive(session, event, Date.now());
 		await this.followFailure(session, turn);
 	}
 
@@ -1518,7 +1519,7 @@ export class Hub {
 		for (const requestId of this.requests.withdrawSession(session.id)) this.apply(session, { kind: 'request_closed', requestId, outcome: 'withdrawn', at });
 	}
 
-	private openRequest(session: Session, event: PermissionRequest, closed: AbortSignal | undefined): Promise<HookResponse> {
+	private openRequest(session: Session, event: PermissionRequest, closed: AbortSignal | undefined, at: number): Promise<HookResponse> {
 		let opened: ReturnType<PendingRequests['open']>;
 		try {
 			opened = this.requests.open(session.id, event);
@@ -1528,11 +1529,14 @@ export class Hub {
 			return Promise.resolve({});
 		}
 		const { requestId } = opened;
-		this.apply(session, { kind: 'request_opened', requestId, item: opened.item, at: Date.now() });
+		this.apply(session, { kind: 'request_opened', requestId, item: opened.item, at });
 		// Claude Code kills the hook when the terminal answers No or Escape, and then ends the turn without another hook.
-		closed?.addEventListener('abort', () => {
+		const cancel = () => {
 			if (this.requests.cancel(requestId)) this.apply(session, { kind: 'request_cancelled', requestId, at: Date.now() });
-		});
+		};
+		// It may have been killed already, when it came while the hub started, and an aborted signal tells no listener.
+		if (closed?.aborted) cancel();
+		else closed?.addEventListener('abort', cancel);
 		return opened.response;
 	}
 
@@ -1557,8 +1561,7 @@ export class Hub {
 		}
 	}
 
-	private receive(session: Session, event: HookEvent): void {
-		const at = Date.now();
+	private receive(session: Session, event: HookEvent, at: number): void {
 		for (const requestId of this.requests.observe(session.id, event)) this.apply(session, { kind: 'request_closed', requestId, outcome: 'withdrawn', at });
 		this.apply(session, { kind: 'hook', event, at });
 		if (readsTasks(event)) void this.readTasks(session);
@@ -1592,6 +1595,11 @@ export class Hub {
 
 	private broadcast(message: HubMessage): void {
 		for (const send of this.clients) send(message);
+	}
+
+	// Resolves once the state file holds everything up to now.
+	async saved(): Promise<void> {
+		await this.saving;
 	}
 
 	private save(): void {
