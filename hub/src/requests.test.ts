@@ -268,14 +268,14 @@ describe('PendingRequests.observe', () => {
 	test('a call from before the end of a turn takes no request after it', () => {
 		const requests = new PendingRequests();
 		requests.observe(session, toolStart('t1'));
-		requests.observe(session, { type: 'stop', claudeSessionId: claude, lastAssistantMessage: null });
+		requests.observe(session, { type: 'stop', claudeSessionId: claude, lastAssistantMessage: null, transcriptPath: null });
 		requests.observe(session, toolStart('t2'));
 		const { requestId } = requests.open(session, write);
 		expect(requests.observe(session, toolEnd('t2'))).toEqual([requestId]);
 	});
 
 	test.each<HookEvent>([
-		{ type: 'stop', claudeSessionId: claude, lastAssistantMessage: null },
+		{ type: 'stop', claudeSessionId: claude, lastAssistantMessage: null, transcriptPath: null },
 		{ type: 'stop_failure', claudeSessionId: claude, error: 'overloaded', lastAssistantMessage: null, transcriptPath: null },
 		{ type: 'prompt', claudeSessionId: claude, text: 'never mind' },
 		{ type: 'session_end', claudeSessionId: claude, reason: 'prompt_input_exit' },

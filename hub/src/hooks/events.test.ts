@@ -163,18 +163,19 @@ describe('parseHookEvent', () => {
 		});
 	});
 
-	test('Stop gives stop with the final reply', () => {
+	test('Stop gives stop with the final reply and the transcript', () => {
 		expect(parseHookEvent('Stop', fixture('Stop'))).toEqual({
 			type: 'stop',
 			claudeSessionId: tuiSession,
 			lastAssistantMessage:
 				"The command ran and printed `printed-by-bash`, so `bm.txt` should now contain `bashmode-ok`. I haven't checked the file itself.",
+			transcriptPath: '/home/user/.claude/projects/-var-tmp-claude-0-orfoni-spike-tui/7dc09cb7-52a0-432d-96d1-96f2f3904ec0.jsonl',
 		});
 	});
 
-	test('Stop without last_assistant_message gives a null final reply', () => {
-		const { last_assistant_message: _, ...body } = fixture('Stop') as Record<string, unknown>;
-		expect(parseHookEvent('Stop', body)).toEqual({ type: 'stop', claudeSessionId: tuiSession, lastAssistantMessage: null });
+	test('Stop without last_assistant_message or transcript_path gives null for each', () => {
+		const { last_assistant_message: _, transcript_path: __, ...body } = fixture('Stop') as Record<string, unknown>;
+		expect(parseHookEvent('Stop', body)).toEqual({ type: 'stop', claudeSessionId: tuiSession, lastAssistantMessage: null, transcriptPath: null });
 	});
 
 	test('StopFailure gives stop_failure with the error, the rendered error text, and the transcript the failed turn stands in', () => {

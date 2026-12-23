@@ -912,6 +912,28 @@ describe('a plan for your comments', () => {
 		expect(plans(reopened.chat)).toEqual([{ ...card, status: 'approved' }]);
 	});
 
+	// Claude can carry a plan out with shell commands alone, which the hub cannot tell from looking something up. Claude Code notes in the transcript, just after the turn, whether the plan still waits.
+	test.each([[false, 'approved'], [true, 'pending']] as const)('after a turn of yours that Claude Code notes with isWaiting %s it is %s', async (waits, status) => {
+		const client = await startHub();
+		const { id, claude, card } = await planned(client);
+		const note = (value: boolean) => JSON.stringify({ type: 'system', subtype: 'informational', content: '', pluginRow: { plugin: 'cc-plugin-plan', name: 'state:kept', data: { key: 'isWaiting', value } } });
+		const path = join(dir, `${claude}.jsonl`);
+		writeFileSync(path, `${note(true)}\n`);
+		await hub.hook(id, body('UserPromptSubmit', claude, { prompt: 'go' }));
+		await hub.hook(id, body('PostToolUse', claude, { tool_name: 'Bash', tool_use_id: 'toolu_run', tool_input: { command: 'mkdir demo' }, tool_response: {} }));
+		await hub.hook(id, body('Stop', claude, { transcript_path: path, last_assistant_message: 'Done.' }));
+		expect(plans(client.chat(id)).at(-1)).toEqual(card);
+		writeFileSync(path, `${note(true)}\n${note(waits)}\n${JSON.stringify({ type: 'system', subtype: 'away_summary' })}\n`);
+		for (let step = 0; step < 30; step++) {
+			await vi.advanceTimersByTimeAsync(100);
+			await new Promise((resolve) => setImmediate(resolve));
+		}
+		await untilRealTime(() => waits || plans(client.chat(id)).at(-1)?.status === status);
+		expect(plans(client.chat(id)).at(-1)).toEqual({ ...card, status });
+		const reopened = (await client.ok('openSession', { sessionId: id })) as { chat: ChatItem[] };
+		expect(plans(reopened.chat)).toEqual([{ ...card, status }]);
+	});
+
 	// While the card in the terminal is open for a comment, Claude Code takes what the hub types as one.
 	test('a message that reaches Claude as a comment on the plan counts as delivered', async () => {
 		const client = await startHub();

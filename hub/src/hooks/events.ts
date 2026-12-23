@@ -15,7 +15,7 @@ export type HookEvent =
 	| Event<'permission_request', { name: string; input: unknown; suggestions: unknown[] }>
 	| Event<'task_created', { taskId: string; subject: string }>
 	| Event<'task_completed', { taskId: string; subject: string }>
-	| Event<'stop', { lastAssistantMessage: string | null }>
+	| Event<'stop', { lastAssistantMessage: string | null; transcriptPath: string | null }>
 	| Event<'stop_failure', { error: string; lastAssistantMessage: string | null; transcriptPath: string | null }>
 	| Event<'notification', { kind: string }>;
 
@@ -108,10 +108,11 @@ const schemas = {
 		taskId: b.task_id,
 		subject: b.task_subject,
 	})),
-	Stop: hook({ last_assistant_message: lastAssistantMessage }, (b) => ({
+	Stop: hook({ last_assistant_message: lastAssistantMessage, transcript_path: z.string().optional() }, (b) => ({
 		type: 'stop',
 		claudeSessionId: b.session_id,
 		lastAssistantMessage: b.last_assistant_message,
+		transcriptPath: b.transcript_path ?? null,
 	})),
 	StopFailure: hook({ error: z.string(), last_assistant_message: lastAssistantMessage, transcript_path: z.string().optional() }, (b) => ({
 		type: 'stop_failure',

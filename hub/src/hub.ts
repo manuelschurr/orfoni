@@ -49,7 +49,7 @@ import { CONTINUE_TEXT, continueAt, failedTurn, MAX_CONTINUES, type FailedTurn }
 import { Listings } from './listings.js';
 import { paneMemory, scopeMemory, serverMemory, systemMemory, type ScopeMemory } from './memory.js';
 import { Registry, type OtherProcess } from './others.js';
-import { planComment, START_PLAN, withoutPlanComment, withPlanReview } from './plan-review.js';
+import { planComment, planDone, putCards, START_PLAN, withoutPlanComment, withPlanReview } from './plan-review.js';
 import { PlanUsage } from './plan-usage.js';
 import { PendingRequests, RequestError, type HookResponse } from './requests.js';
 import { heldUploads, newScheduled, nextScheduled, NO_UPLOADS, shownScheduled, type Scheduled, type Uploads } from './scheduled.js';
@@ -103,6 +103,8 @@ const WINDOW_CHECK_INTERVAL_MS = 30_000;
 // Claude Code writes a failed turn's entry before it runs the hook, and the tries cover a write that reaches the file a moment later.
 const FAILURE_READ_TRIES = 5;
 const FAILURE_READ_WAIT_MS = 400;
+const PLAN_NOTE_TRIES = 5;
+const PLAN_NOTE_WAIT_MS = 500;
 const EXIT_TIMEOUT_MS = 10_000;
 const EXIT_CHECK_INTERVAL_MS = 100;
 // Claude Code draws a request's dialog as it runs the hook, and the next one once the hook's answer has closed the one before.
@@ -183,6 +185,7 @@ interface Waiter {
 type Send = (message: HubMessage) => void;
 type PermissionRequest = Extract<HookEvent, { type: 'permission_request' }>;
 type StopFailure = Extract<HookEvent, { type: 'stop_failure' }>;
+type Stop = Extract<HookEvent, { type: 'stop' }>;
 type ToolEnd = Extract<HookEvent, { type: 'tool_end' }>;
 
 const ClaudeConfig = z.object({
@@ -522,6 +525,7 @@ export class Hub {
 		if (event.type === 'tool_end' && holdsResponse(body)) await this.receiveAfterKeepingCopies(session, event);
 		else if (event.type === 'stop_failure') void this.receiveFailure(session, event);
 		else this.receive(session, event);
+		if (event.type === 'stop') void this.readPlanNote(session, event);
 		return {};
 	}
 
@@ -919,7 +923,9 @@ export class Hub {
 		const history = normalizeHistory(session.inherited?.messages ?? own, chatStartedAt ?? Infinity);
 		const { chat, review } = withPlanReview(joinHistory(history, live), claudeSessionId);
 		this.apply(session, { kind: 'plan_read', claudeSessionId, review, at: Date.now() });
-		return chat;
+		// The chat alone does not tell that Claude carried a plan out with shell commands, which the hub read from the transcript as the turn ended.
+		const known = session.model.review?.card;
+		return known !== undefined && known.requestId === review?.card.requestId ? putCards(chat, [known]) : chat;
 	}
 
 	private async summaryInput(sessionId: SessionId): Promise<SummaryInput | null> {
@@ -1361,6 +1367,16 @@ export class Hub {
 			if (session.model.limit && session.model.limit.resetsAt !== null) this.planContinue(session, session.model.limit.resetsAt);
 		}
 		return this.automation();
+	}
+
+	// Claude Code writes its note up to a second after the hook, and none when the plan goes on waiting.
+	private async readPlanNote(session: Session, { transcriptPath }: Stop): Promise<void> {
+		const { review } = session.model;
+		if (transcriptPath === null || review === null || review.card.status !== 'pending' || !review.answered) return;
+		for (let tries = 0; tries < PLAN_NOTE_TRIES; tries++) {
+			await delay(PLAN_NOTE_WAIT_MS);
+			if (await planDone(transcriptPath)) return this.apply(session, { kind: 'plan_started', requestId: review.card.requestId, at: Date.now() });
+		}
 	}
 
 	// Claude Code 2.1.346 sends StopFailure under the session's own ID also when a request of its own fails, such as the summary it prepares in the background about 54 minutes after the last turn or while one runs. A continue would then start Claude on work nobody asked for, so only a running turn that the transcript shows as failed counts.

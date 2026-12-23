@@ -27,7 +27,7 @@ const Refusal = z.object({ message: z.object({ stop_reason: z.literal('refusal')
 // How the transcript's last turn failed: on a plan limit, with its reset time in milliseconds since the epoch when Claude Code named one, on a model that refused the message, or on another error.
 export type FailedTurn = { kind: 'limit'; resetsAt: number | null } | { kind: 'refusal'; model: string } | { kind: 'other' };
 
-async function tail(path: string): Promise<string | null> {
+export async function tail(path: string): Promise<string | null> {
 	try {
 		const file = await open(path, 'r');
 		try {

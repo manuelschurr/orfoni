@@ -9,7 +9,7 @@ import type { StatusLine } from '../status-line.js';
 import type { Summary } from '../summaries.js';
 import { continueAfterError, passes } from '../limit.js';
 import { peerMessages } from '../peer-message.js';
-import { followPlan, putCards, type PlanReview } from '../plan-review.js';
+import { followPlan, putCards, started, type PlanReview } from '../plan-review.js';
 import { nextModel } from '../refusal.js';
 import { inOrder, type Scheduled } from '../scheduled.js';
 import { taskNotice } from '../task-notification.js';
@@ -81,6 +81,8 @@ export type Refusal =
 	| { step: 'sent'; tried: string[] };
 
 export type SessionInput =
+	// Claude Code noted that Claude has gone on from the plan.
+	| { kind: 'plan_started'; requestId: RequestId; at: number }
 	// The hub read the conversation's transcript, which holds what came before the hub started.
 	| { kind: 'plan_read'; claudeSessionId: ClaudeSessionId; review: PlanReview | null; at: number }
 	| { kind: 'hook'; event: HookEvent; at: number }
@@ -441,6 +443,11 @@ function step(model: SessionModel, input: SessionInput): SessionModel {
 		// Claude Code ends both when you stop it and when the hub starts it again on another model, and only Stop ends the switch.
 		case 'stopped':
 			return model.refusal === null ? model : { ...model, refusal: null };
+		case 'plan_started': {
+			if (model.review?.card.requestId !== input.requestId || model.review.card.status !== 'pending') return model;
+			const review = started(model.review);
+			return { ...model, review, chat: putCards(model.chat, [review.card]) };
+		}
 		// What the hub followed live is newer than the transcript it read.
 		case 'plan_read':
 			return input.review === null || model.review !== null || input.claudeSessionId !== model.claudeSessionId ? model : { ...model, review: input.review };

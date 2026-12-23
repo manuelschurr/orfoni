@@ -1,5 +1,6 @@
 import { RequestId, type ChatItem, type ClaudeSessionId } from '@orfoni/protocol';
 import { z } from 'zod';
+import { tail } from './limit.js';
 
 // Claude Code 2.1.357 has some models, such as Opus 5.6, put a plan up for comments without its plan mode: Claude writes the plan to a file of the conversation, and the terminal shows it in a card with Start. No request reaches the hub for it, so the hub follows the file in Claude's tool calls. Start and a comment reach Claude as the messages below.
 export const START_PLAN = 'Start the plan';
@@ -16,7 +17,22 @@ export interface PlanReview {
 
 const WrittenFile = z.object({ file_path: z.string(), content: z.string() });
 const EditedFile = z.object({ file_path: z.string(), old_string: z.string(), new_string: z.string(), replace_all: z.boolean().optional() });
+const WaitingNote = z.object({ pluginRow: z.object({ plugin: z.literal('cc-plugin-plan'), data: z.object({ key: z.literal('isWaiting'), value: z.boolean() }) }) });
 const EditOutput = z.object({ originalFile: z.string() });
+
+// Whether Claude Code last noted in the transcript that Claude has gone on from the plan, which it does just after the turn in which Claude did.
+export async function planDone(transcriptPath: string): Promise<boolean> {
+	const lines = (await tail(transcriptPath))?.split('\n').filter((line) => line.includes('"isWaiting"')) ?? [];
+	for (const line of lines.reverse()) {
+		try {
+			const note = WaitingNote.safeParse(JSON.parse(line));
+			if (note.success) return !note.data.pluginRow.data.value;
+		} catch {
+			// The tail starts in the middle of a line, and Claude Code may be writing the last one.
+		}
+	}
+	return false;
+}
 
 export function planComment(text: string): string {
 	return `${PLAN_COMMENT}${text}`;
@@ -46,20 +62,24 @@ function changedFile(item: ChatItem, known: string | null): { path: string; text
 	return { path, text: before === null ? null : all ? before.replaceAll(from, () => to) : before.replace(from, () => to) };
 }
 
+export function started({ card }: PlanReview): PlanReview {
+	return { card: { ...card, status: 'approved' }, answered: true };
+}
+
 // The review after an item of the chat, and the cards that item adds or changes.
 export function followPlan(review: PlanReview | null, item: ChatItem, claudeSessionId: ClaudeSessionId): { review: PlanReview | null; cards: PlanCard[] } {
 	const open = review?.card.status === 'pending' ? review : null;
-	const started = (card: PlanCard) => {
-		const approved: PlanCard = { ...card, status: 'approved' };
-		return { review: { card: approved, answered: true }, cards: [approved] };
+	const start = (waiting: PlanReview) => {
+		const next = started(waiting);
+		return { review: next, cards: [next.card] };
 	};
 	if (item.kind === 'user') {
 		if (open === null) return { review, cards: [] };
-		return withoutPlanComment(item.text).trim() === START_PLAN ? started(open.card) : { review: { ...open, answered: true }, cards: [] };
+		return withoutPlanComment(item.text).trim() === START_PLAN ? start(open) : { review: { ...open, answered: true }, cards: [] };
 	}
 	const file = changedFile(item, review?.card.plan ?? null);
 	if (item.kind !== 'tool' || file === null) return { review, cards: [] };
-	if (!PLAN_FILE.test(file.path)) return open?.answered ? started(open.card) : { review, cards: [] };
+	if (!PLAN_FILE.test(file.path)) return open?.answered ? start(open) : { review, cards: [] };
 	if (file.text === null) return { review, cards: [] };
 	if (open !== null && !open.answered) {
 		const card = { ...open.card, plan: file.text };
