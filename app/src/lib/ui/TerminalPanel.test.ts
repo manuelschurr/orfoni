@@ -185,6 +185,53 @@ test('pressing a key keeps the focus in the terminal, so the phone keyboard stay
 	expect(document.activeElement).toBe(textarea(panel));
 });
 
+const UP = '\x1b[5;30~';
+const DOWN = '\x1b[6;30~';
+const LEAVE = '\x1b[7;30~';
+
+function wheel(panel: { container: HTMLElement }, deltaY: number): Promise<boolean> {
+	return fireEvent.wheel(panel.container.querySelector('.xterm')!, { deltaY, deltaMode: WheelEvent.DOM_DELTA_LINE });
+}
+
+// tmux draws on the alternate screen, where xterm turns the wheel into arrow keys, which step through the shell's history.
+test('in a shell the wheel scrolls through what tmux kept, line by line, and the next key typed brings back the prompt first', async () => {
+	const { written, panel } = await openPanel(false);
+	await wheel(panel, -3);
+	await wheel(panel, 1);
+	expect(written).toEqual([UP.repeat(3), DOWN]);
+	await typeOnPhone(panel, 'l');
+	await typeOnPhone(panel, 's');
+	expect(written.slice(2)).toEqual([`${LEAVE}l`, 's']);
+});
+
+test('a finger that moves over the terminal scrolls it by the lines it moves, and a tap scrolls nothing', async () => {
+	const { written, panel } = await openPanel(true);
+	const target = panel.container.querySelector('.xterm')!;
+	const finger = { pointerId: 7, pointerType: 'touch', bubbles: true };
+	await fireEvent.pointerDown(target, { ...finger, clientY: 100 });
+	await fireEvent.pointerMove(target, { ...finger, clientY: 104 });
+	expect(written).toEqual([]);
+	// A line is 14 px of type at a line height of 1.15.
+	await fireEvent.pointerMove(target, { ...finger, clientY: 134 });
+	expect(written).toEqual([UP, UP]);
+	await fireEvent.pointerMove(target, { ...finger, clientY: 115 });
+	expect(written).toEqual([UP, UP, DOWN]);
+});
+
+test('a program that takes the mouse, as Claude Code does, gets the wheel itself', async () => {
+	const { written, panel, print } = await openPanel(true);
+	// The cursor keys mode comes last, so once an arrow follows it the terminal has read the mouse modes too.
+	print('\x1b[?1003h\x1b[?1006h\x1b[?1h');
+	await vi.waitFor(async () => {
+		await fireEvent.click(key('Up'));
+		expect(written.at(-1)).toBe('\x1bOA');
+	});
+	written.length = 0;
+	await wheel(panel, -3);
+	await typeOnPhone(panel, 'l');
+	expect(written).toEqual(['l']);
+});
+
 test('F6 goes to the program in the terminal, which is Sort by in htop', async () => {
 	const { written, panel } = await openPanel(false);
 	await fireEvent.keyDown(textarea(panel), { key: 'F6', code: 'F6', keyCode: 117 });

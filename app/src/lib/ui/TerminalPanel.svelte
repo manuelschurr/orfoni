@@ -47,6 +47,11 @@
 		if (key === 'v') return 'paste';
 		return null;
 	}
+
+	// What hub/tmux.conf binds to a line up and a line down in what tmux kept of a shell, and to leaving that for the prompt.
+	const SCROLL = { up: '\x1b[5;30~', down: '\x1b[6;30~', leave: '\x1b[7;30~' };
+	const FONT_SIZE = 14;
+	const LINE_HEIGHT = 1.15;
 </script>
 
 <script lang="ts">
@@ -78,8 +83,8 @@
 			allowProposedApi: true,
 			cursorBlink: true,
 			fontFamily: getComputedStyle(container).getPropertyValue('--font-mono') || 'monospace',
-			fontSize: 14,
-			lineHeight: 1.15,
+			fontSize: FONT_SIZE,
+			lineHeight: LINE_HEIGHT,
 			scrollback: 5000,
 			theme: { background: '#1c1b1a', foreground: '#ece9e1', cursor: '#d97757', selectionBackground: '#5a4a3f' },
 		});
@@ -146,13 +151,49 @@
 		let disposed = false;
 		const encoder = new TextEncoder();
 		const input = term.onData((data) => {
+			const focusReport = data === '\x1b[I' || data === '\x1b[O';
 			// An armed Ctrl takes the next character typed and leaves alone what starts with a control character, such as the focus reports the terminal sends by itself.
 			if (ctrl && /^[^\x00-\x1f\x7f]/.test(data)) {
 				ctrl = false;
 				data = (controls.get(data[0]!) ?? data[0]) + data.slice(1);
 			}
+			if (scrolledBack && !focusReport) {
+				scrolledBack = false;
+				data = SCROLL.leave + data;
+			}
 			stream?.write(encoder.encode(data));
 		});
+		const lineHeight = () => container.clientHeight / term.rows || FONT_SIZE * LINE_HEIGHT;
+		let scrolledBack = false;
+		// The part of a line the wheel has turned past the last whole one.
+		let turned = 0;
+		// A program that takes the mouse, as Claude Code does, gets the wheel and scrolls by itself. For any other, xterm would turn the wheel into arrow keys, because tmux draws on the alternate screen, and what scrolled off is in tmux.
+		term.attachCustomWheelEventHandler((event) => {
+			if (term.modes.mouseTrackingMode !== 'none') return true;
+			event.preventDefault();
+			const linesPerStep: Record<number, number> = { [WheelEvent.DOM_DELTA_PIXEL]: 1 / lineHeight(), [WheelEvent.DOM_DELTA_LINE]: 1, [WheelEvent.DOM_DELTA_PAGE]: term.rows };
+			turned += event.deltaY * (linesPerStep[event.deltaMode] ?? 1);
+			const lines = Math.trunc(turned);
+			turned -= lines;
+			if (lines === 0) return false;
+			if (lines < 0) scrolledBack = true;
+			stream?.write(encoder.encode((lines < 0 ? SCROLL.up : SCROLL.down).repeat(Math.abs(lines))));
+			return false;
+		});
+		// xterm scrolls on the wheel alone, so a finger that moves up or down turns the wheel under it by a line for each line it moves.
+		let finger: { id: number; y: number } | null = null;
+		const fingerDown = (event: PointerEvent) => {
+			finger = event.pointerType === 'touch' ? { id: event.pointerId, y: event.clientY } : null;
+		};
+		const fingerMove = (event: PointerEvent) => {
+			if (finger === null || event.pointerId !== finger.id) return;
+			const lines = Math.trunc((finger.y - event.clientY) / lineHeight());
+			finger.y -= lines * lineHeight();
+			const { clientX, clientY } = event;
+			for (let line = 0; line < Math.abs(lines); line++) term.element?.dispatchEvent(new WheelEvent('wheel', { deltaY: Math.sign(lines), deltaMode: WheelEvent.DOM_DELTA_LINE, clientX, clientY, bubbles: true, cancelable: true }));
+		};
+		container.addEventListener('pointerdown', fingerDown);
+		container.addEventListener('pointermove', fingerMove);
 		const binary = term.onBinary((data) => stream?.write(Uint8Array.from(data, (char) => char.charCodeAt(0))));
 		const resize = term.onResize(({ cols, rows }) => stream?.resize(cols, rows));
 
@@ -193,6 +234,8 @@
 		return () => {
 			disposed = true;
 			container.removeEventListener('contextmenu', rightClick);
+			container.removeEventListener('pointerdown', fingerDown);
+			container.removeEventListener('pointermove', fingerMove);
 			resizer.disconnect();
 			input.dispose();
 			binary.dispose();
@@ -242,8 +285,9 @@
 		background: #1c1b1a;
 	}
 
-	/* The fit add-on measures this element's height, padding included, so the padding sits on the parent. */
+	/* The fit add-on measures this element's height, padding included, so the padding sits on the parent. A finger that moves here scrolls the terminal, which the browser would otherwise take for a scroll of the page. */
 	.screen {
+		touch-action: none;
 		flex: 1;
 		min-width: 0;
 		min-height: 0;
