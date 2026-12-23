@@ -20,7 +20,7 @@ cd orfoni
 hub/scripts/install.sh
 ```
 
-The script builds the code, links `orfoni-hub` and `orfoni` into `~/.local/bin`, installs both user services, and starts them. Run it again after pulling changes. It restarts the hub but never the tmux server, because restarting the tmux server ends every session.
+The script builds the code, links `orfoni-hub` and `orfoni` into `~/.local/bin`, installs the user services, and starts them. Run it again after pulling changes. It restarts the hub but never the tmux server, because restarting the tmux server ends every session. What your sessions report while the hub restarts waits for it. To stop the hub, run `systemctl --user stop orfoni-hub.socket orfoni-hub.service`: with the socket left on, the next thing a session reports starts it again.
 
 Each session gets a one-sentence summary of what it is about and where it stands, written by Claude Haiku 5.5 through the Claude API. To turn summaries on, write an API key to `~/.config/orfoni/anthropic-api-key` and run `chmod 600` on it. The hub reads the key each time it writes a summary, so it needs no restart. Do not put the key in `ANTHROPIC_API_KEY` for the hub or its tmux server, because Claude Code reads that variable too and would bill your sessions to the key instead of your subscription. Without a key everything else works and the summaries stay empty. The bar at the bottom of the app says why summaries are off or failing. The hub stops writing summaries for the day after 1,000 summaries or $2 of estimated spend. `ORFONI_SUMMARY_MODEL` picks another model.
 

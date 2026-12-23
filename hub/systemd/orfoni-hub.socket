@@ -1,0 +1,10 @@
+[Unit]
+Description=orfoni hub, the socket for Claude Code's hooks
+
+[Socket]
+ListenStream=%t/orfoni/hooks.sock
+SocketMode=0600
+DirectoryMode=0700
+
+[Install]
+WantedBy=sockets.target

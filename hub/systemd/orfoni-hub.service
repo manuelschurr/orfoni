@@ -1,7 +1,8 @@
 [Unit]
 Description=orfoni hub
 Wants=orfoni-tmux.service
-After=orfoni-tmux.service
+Requires=orfoni-hub.socket
+After=orfoni-tmux.service orfoni-hub.socket
 
 [Service]
 Type=simple
