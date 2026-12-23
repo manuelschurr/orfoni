@@ -9,6 +9,7 @@ import type { StatusLine } from '../status-line.js';
 import type { Summary } from '../summaries.js';
 import { continueAfterError, passes } from '../limit.js';
 import { peerMessages } from '../peer-message.js';
+import { followPlan, putCards, type PlanReview } from '../plan-review.js';
 import { nextModel } from '../refusal.js';
 import { inOrder, type Scheduled } from '../scheduled.js';
 import { taskNotice } from '../task-notification.js';
@@ -23,6 +24,8 @@ export interface SessionModel {
 	arriving: ReadonlyMap<string, Batches>;
 	// The last turn's reply, when none of its batches had come by the end of the turn, and the message they belong to once one has.
 	early: { reply: string; messageId: string | null } | null;
+	// The last plan Claude put up for your comments in this conversation, as far as the hub has read it.
+	review: PlanReview | null;
 	// What names the session while it has no title, which a restart keeps, unlike the chat.
 	firstPrompt: string | null;
 	openRequests: RequestId[];
@@ -78,6 +81,8 @@ export type Refusal =
 	| { step: 'sent'; tried: string[] };
 
 export type SessionInput =
+	// The hub read the conversation's transcript, which holds what came before the hub started.
+	| { kind: 'plan_read'; claudeSessionId: ClaudeSessionId; review: PlanReview | null; at: number }
 	| { kind: 'hook'; event: HookEvent; at: number }
 	| { kind: 'request_opened'; requestId: RequestId; item: ChatItem; at: number }
 	| { kind: 'request_closed'; requestId: RequestId; outcome: RequestOutcome | 'withdrawn'; at: number }
@@ -124,7 +129,7 @@ export function endsSession(event: HookEvent): boolean {
 }
 
 export function emptySession(at: number, claudeSessionId: ClaudeSessionId): SessionModel {
-	return { state: 'idle', stateSince: at, claudeSessionId, chat: [], arriving: new Map(), early: null, firstPrompt: null, openRequests: [], viewing: false, chatStartedAt: null, summary: null, taskList: [], pendingTaskCalls: [], memory: null, shells: [], statusLine: null, ranOn: null, activity: null, permissionMode: null, turnFrom: null, push: null, lastTurnEndedAt: null, lastViewedAt: null, lastActiveAt: at, limit: null, apiError: null, continues: 0, refusal: null, modelSwitch: null, continuing: false, scheduled: [] };
+	return { state: 'idle', stateSince: at, claudeSessionId, chat: [], arriving: new Map(), early: null, review: null, firstPrompt: null, openRequests: [], viewing: false, chatStartedAt: null, summary: null, taskList: [], pendingTaskCalls: [], memory: null, shells: [], statusLine: null, ranOn: null, activity: null, permissionMode: null, turnFrom: null, push: null, lastTurnEndedAt: null, lastViewedAt: null, lastActiveAt: at, limit: null, apiError: null, continues: 0, refusal: null, modelSwitch: null, continuing: false, scheduled: [] };
 }
 
 export function unread({ lastTurnEndedAt, lastViewedAt }: Pick<SessionModel, 'lastTurnEndedAt' | 'lastViewedAt'>): boolean {
@@ -278,6 +283,13 @@ function completeReply(before: SessionModel, reply: string | null): SessionModel
 	return { ...model, arriving, chat: upsert(model.chat, isAssistant(shown.id), () => ({ ...shown, text: reply, done: true })) };
 }
 
+function followPlans(model: SessionModel, items: ChatItem[]): SessionModel {
+	return items.reduce((followed, item) => {
+		const { review, cards } = followPlan(followed.review, item, followed.claudeSessionId);
+		return review === followed.review ? followed : { ...followed, review, chat: putCards(followed.chat, cards) };
+	}, model);
+}
+
 function closeRequest(model: SessionModel, requestId: RequestId, outcome: RequestOutcome | 'withdrawn', after: SessionStateKind, at: number): SessionModel {
 	const openRequests = model.openRequests.filter((id) => id !== requestId);
 	const next = {
@@ -334,7 +346,7 @@ function step(model: SessionModel, input: SessionInput): SessionModel {
 			switch (event.type) {
 				case 'session_start': {
 					const fresh = event.source === 'clear' || event.claudeSessionId !== model.claudeSessionId;
-					const next = fresh ? { ...model, claudeSessionId: event.claudeSessionId, chat: [], arriving: new Map(), early: null, firstPrompt: null, summary: null, taskList: [], pendingTaskCalls: [], continues: 0, refusal: null, modelSwitch: null } : model;
+					const next = fresh ? { ...model, claudeSessionId: event.claudeSessionId, chat: [], arriving: new Map(), early: null, review: null, firstPrompt: null, summary: null, taskList: [], pendingTaskCalls: [], continues: 0, refusal: null, modelSwitch: null } : model;
 					return event.source === 'compact' ? next : enter(next, 'idle', at);
 				}
 				case 'prompt': {
@@ -344,7 +356,7 @@ function step(model: SessionModel, input: SessionInput): SessionModel {
 					const fromYou = yours && !model.continuing;
 					// Claude Code also hands Claude a report that comes in while it works, and the turn stays with whoever started it.
 					const turnFrom = yours ? 'you' : inTurn(model.state) ? model.turnFrom : 'task';
-					return enter({ ...model, chat: [...model.chat, ...items], firstPrompt: model.firstPrompt ?? namingPrompt(items), turnFrom, lastActiveAt: at, continues: fromYou ? 0 : model.continues, refusal: fromYou ? null : model.refusal, continuing: false }, 'working', at);
+					return enter({ ...followPlans({ ...model, chat: [...model.chat, ...items] }, items), firstPrompt: model.firstPrompt ?? namingPrompt(items), turnFrom, lastActiveAt: at, continues: fromYou ? 0 : model.continues, refusal: fromYou ? null : model.refusal, continuing: false }, 'working', at);
 				}
 				case 'assistant_text':
 					return readText(model, event, at);
@@ -363,19 +375,18 @@ function step(model: SessionModel, input: SessionInput): SessionModel {
 						})),
 					};
 				}
-				case 'tool_end':
+				case 'tool_end': {
 					if (event.agentId !== undefined) return model;
-					return {
-						...model,
-						chat: upsert(model.chat, isTool(event.toolUseId), (existing) => ({
-							kind: 'tool',
-							toolUseId: event.toolUseId,
-							name: event.name,
-							input: existing?.input ?? event.input,
-							status: 'done',
-							output: event.output,
-						})),
-					};
+					const chat = upsert(model.chat, isTool(event.toolUseId), (existing) => ({
+						kind: 'tool',
+						toolUseId: event.toolUseId,
+						name: event.name,
+						input: existing?.input ?? event.input,
+						status: 'done',
+						output: event.output,
+					}));
+					return followPlans({ ...model, chat }, chat.filter(isTool(event.toolUseId)));
+				}
 				case 'tool_failed':
 					if (event.agentId !== undefined) return model;
 					return {
@@ -430,6 +441,9 @@ function step(model: SessionModel, input: SessionInput): SessionModel {
 		// Claude Code ends both when you stop it and when the hub starts it again on another model, and only Stop ends the switch.
 		case 'stopped':
 			return model.refusal === null ? model : { ...model, refusal: null };
+		// What the hub followed live is newer than the transcript it read.
+		case 'plan_read':
+			return input.review === null || model.review !== null || input.claudeSessionId !== model.claudeSessionId ? model : { ...model, review: input.review };
 		case 'summarized':
 			return { ...model, summary: input.summary };
 		case 'memory_read':

@@ -851,6 +851,78 @@ describe('send', () => {
 	});
 });
 
+describe('a plan for your comments', () => {
+	const planFile = (claude: string) => `/root/.claude/plans/${claude}-drafts/plan-for-review.md`;
+	const plans = (chat: ChatItem[]) => chat.flatMap((item) => (item.kind === 'plan' ? [item] : []));
+	const wrote = (id: string, claude: ClaudeSessionId, plan: string) => hub.hook(id as SessionId, body('PostToolUse', claude, { tool_name: 'Write', tool_use_id: 'toolu_plan', tool_input: { file_path: planFile(claude), content: plan }, tool_response: { type: 'create' } }));
+
+	async function planned(client: TestClient) {
+		const { id, claude } = await ready(client);
+		await hub.hook(id, body('UserPromptSubmit', claude, { prompt: 'plan it' }));
+		await wrote(id, claude, '1. Go');
+		await hub.hook(id, body('Stop', claude, { last_assistant_message: 'The plan is ready.' }));
+		return { id, claude, card: plans(client.chat(id)).at(-1)! };
+	}
+
+	test('shows as a card that starts it the way Start in the terminal does', async () => {
+		const client = await startHub();
+		const { id, claude, card } = await planned(client);
+		expect(card).toEqual({ kind: 'plan', requestId: expect.any(String), plan: '1. Go', status: 'pending', review: true });
+		const decided = client.request('decide', { requestId: card.requestId, decision: { type: 'approve_plan' } });
+		await untilRealTime(() => fake.of('submit').length === 1);
+		expect(fake.of('submit')).toEqual([[`orfoni-${id}`, 'Start the plan']]);
+		await hub.hook(id, body('UserPromptSubmit', claude, { prompt: 'Start the plan' }));
+		expect(await decided).toMatchObject({ ok: true, result: { outcome: 'approved' } });
+		expect(plans(client.chat(id)).at(-1)).toEqual({ ...card, status: 'approved' });
+		expect(await client.request('decide', { requestId: card.requestId, decision: { type: 'approve_plan' } })).toMatchObject({ ok: false, error: { code: 'already_resolved' } });
+	});
+
+	test('takes a comment, which leaves it open, and refuses an empty one and other answers', async () => {
+		const client = await startHub();
+		const { id, claude, card } = await planned(client);
+		const decide = (decision: Params<'decide'>['decision']) => client.request('decide', { requestId: card.requestId, decision });
+		expect(await decide({ type: 'reject_plan' })).toMatchObject({ ok: false, error: { code: 'bad_message' } });
+		expect(await decide({ type: 'allow' })).toMatchObject({ ok: false, error: { code: 'wrong_decision' } });
+		const decided = decide({ type: 'reject_plan', feedback: 'shorter' });
+		await untilRealTime(() => fake.of('submit').length === 1);
+		expect(fake.of('submit')).toEqual([[`orfoni-${id}`, 'On the plan: shorter']]);
+		await hub.hook(id, body('UserPromptSubmit', claude, { prompt: 'On the plan: shorter' }));
+		expect(await decided).toMatchObject({ ok: true, result: { outcome: 'rejected' } });
+		expect(plans(client.chat(id))).toEqual([card]);
+	});
+
+	test('one from before the hub started shows when you open the session, and takes your answer', async () => {
+		const client = await startHub();
+		const { id, claude } = await ready(client);
+		const at = (seconds: number) => new Date(T0 - 60_000 + seconds * 1000).toISOString();
+		transcripts.set(claude, [
+			{ type: 'user', uuid: 'u1', timestamp: at(0), message: { role: 'user', content: 'plan it' } },
+			{ type: 'assistant', uuid: 'a1', timestamp: at(1), message: { role: 'assistant', content: [{ type: 'tool_use', id: 'toolu_plan', name: 'Write', input: { file_path: planFile(claude), content: '1. Go' } }] } },
+			{ type: 'user', uuid: 'u2', timestamp: at(2), message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_plan', content: 'File created' }] } },
+		] as unknown as SessionMessage[]);
+		const { chat } = (await client.ok('openSession', { sessionId: id })) as { chat: ChatItem[] };
+		const [card] = plans(chat);
+		expect(card).toMatchObject({ plan: '1. Go', status: 'pending' });
+		const decided = client.request('decide', { requestId: card!.requestId, decision: { type: 'approve_plan' } });
+		await untilRealTime(() => fake.of('submit').length === 1);
+		await hub.hook(id, body('UserPromptSubmit', claude, { prompt: 'Start the plan' }));
+		expect(await decided).toMatchObject({ ok: true });
+		expect(plans(client.chat(id))).toEqual([{ ...card, status: 'approved' }]);
+		const reopened = (await client.ok('openSession', { sessionId: id })) as { chat: ChatItem[] };
+		expect(plans(reopened.chat)).toEqual([{ ...card, status: 'approved' }]);
+	});
+
+	// While the card in the terminal is open for a comment, Claude Code takes what the hub types as one.
+	test('a message that reaches Claude as a comment on the plan counts as delivered', async () => {
+		const client = await startHub();
+		const { id, claude } = await planned(client);
+		const sent = client.request('send', { sessionId: id, text: 'hello' });
+		await untilRealTime(() => fake.of('submit').length === 1);
+		await hub.hook(id, body('UserPromptSubmit', claude, { prompt: 'On the plan: hello' }));
+		expect(await sent).toMatchObject({ ok: true });
+	});
+});
+
 describe('requests', () => {
 	test('a PermissionRequest shows an approval and holds the hook until a client allows it', async () => {
 		const client = await startHub();

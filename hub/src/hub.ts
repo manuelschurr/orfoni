@@ -49,6 +49,7 @@ import { CONTINUE_TEXT, continueAt, failedTurn, MAX_CONTINUES, type FailedTurn }
 import { Listings } from './listings.js';
 import { paneMemory, scopeMemory, serverMemory, systemMemory, type ScopeMemory } from './memory.js';
 import { Registry, type OtherProcess } from './others.js';
+import { planComment, START_PLAN, withoutPlanComment, withPlanReview } from './plan-review.js';
 import { PlanUsage } from './plan-usage.js';
 import { PendingRequests, RequestError, type HookResponse } from './requests.js';
 import { heldUploads, newScheduled, nextScheduled, NO_UPLOADS, shownScheduled, type Scheduled, type Uploads } from './scheduled.js';
@@ -89,7 +90,9 @@ function sentPrompt(text: string, images: number): (prompt: string) => boolean {
 	const placeholders = new RegExp(`^(?:\\[Image #\\d+\\] ?){${images}}`);
 	return (prompt) => {
 		const shown = placeholders.exec(prompt);
-		return shown !== null && prompt.slice(shown[0].length) === text.trimEnd();
+		if (shown === null) return false;
+		const typed = prompt.slice(shown[0].length);
+		return typed === text.trimEnd() || withoutPlanComment(typed) === text.trimEnd();
 	};
 }
 const PANE_CHECK_INTERVAL_MS = 5_000;
@@ -594,7 +597,7 @@ export class Hub {
 				return {};
 			}
 			case 'decide':
-				return { outcome: this.decide(request.requestId, request.decision) };
+				return { outcome: await this.decide(request.requestId, request.decision) };
 			case 'interrupt': {
 				const session = this.session(request.sessionId);
 				if (session.model.state === 'offline') throw new HubError('not_ready', `session ${session.id} is offline`);
@@ -908,11 +911,15 @@ export class Hub {
 	}
 
 	private async conversation(session: Session): Promise<ChatItem[]> {
-		const { chat, chatStartedAt, claudeSessionId } = session.model;
+		const { claudeSessionId } = session.model;
 		const own = await this.options.readHistory(claudeSessionId, session.projectDir);
+		// Read after the transcript, which can take seconds, so that what came meanwhile is in it.
+		const { chat: live, chatStartedAt } = session.model;
 		if (own.some((message) => message.type !== 'system')) session.inherited = undefined;
 		const history = normalizeHistory(session.inherited?.messages ?? own, chatStartedAt ?? Infinity);
-		return joinHistory(history, chat);
+		const { chat, review } = withPlanReview(joinHistory(history, live), claudeSessionId);
+		this.apply(session, { kind: 'plan_read', claudeSessionId, review, at: Date.now() });
+		return chat;
 	}
 
 	private async summaryInput(sessionId: SessionId): Promise<SummaryInput | null> {
@@ -1115,11 +1122,28 @@ export class Hub {
 		});
 	}
 
-	private decide(requestId: RequestId, decision: Decision): RequestOutcome {
+	private async decide(requestId: RequestId, decision: Decision): Promise<RequestOutcome> {
+		const planned = [...this.sessions.values()].find(({ model }) => model.review?.card.requestId === requestId);
+		if (planned) return this.answerPlan(planned, decision);
 		const outcome = this.requests.decide(requestId, decision);
 		const session = [...this.sessions.values()].find((candidate) => candidate.model.openRequests.includes(requestId));
 		if (session) this.apply(session, { kind: 'request_closed', requestId, outcome, at: Date.now() });
 		return outcome;
+	}
+
+	private async answerPlan(session: Session, decision: Decision): Promise<RequestOutcome> {
+		if (session.model.review?.card.status !== 'pending') throw new HubError('already_resolved', 'Claude has already started on this plan.');
+		switch (decision.type) {
+			case 'approve_plan':
+				await this.deliver(session, START_PLAN);
+				return 'approved';
+			case 'reject_plan':
+				if (!decision.feedback) throw new HubError('bad_message', 'Write what should change. Claude does nothing with this plan until you start it.');
+				await this.deliver(session, planComment(decision.feedback));
+				return 'rejected';
+			default:
+				throw new HubError('wrong_decision', `${decision.type} does not answer a plan`);
+		}
 	}
 
 	private async stop(session: Session): Promise<void> {

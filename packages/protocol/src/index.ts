@@ -236,6 +236,8 @@ export const ChatItem = z.discriminatedUnion('kind', [
 		requestId: RequestId,
 		plan: z.string(),
 		status: z.enum(['pending', 'approved', 'rejected', 'withdrawn']),
+		// Set on a plan that Claude put up for your comments and then ended its turn, instead of asking to leave plan mode. It takes any number of comments, each a rejection with feedback, and stays open until Claude starts on it or changes it, which withdraws it for a new one.
+		review: z.literal(true).optional(),
 	}),
 	z.object({ kind: z.literal('notice'), id: z.string(), text: z.string(), at: z.number() }),
 	// A message another Claude sent the session: a subagent's report, or a message from another session, which reaches Claude the way a message you typed does. A subagent is named by its agent ID, which the Agent call that started it returns, and another session by the name it gave.
