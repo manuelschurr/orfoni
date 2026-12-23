@@ -1114,7 +1114,7 @@ describe('summaries', () => {
 		await hub.hook(id, body('UserPromptSubmit', claude, { prompt: 'write the notes' }));
 		await hub.hook(id, body('MessageDisplay', claude, { delta: 'The notes are in notes.md.' }));
 		vi.setSystemTime(T0 + 10_000);
-		await hub.hook(id, body('Stop', claude));
+		await hub.hook(id, body('Stop', claude, { last_assistant_message: 'The notes are in notes.md.' }));
 		await untilRealTime(() => other.session(id)?.summary !== null);
 		expect(summaryPrompts).toHaveLength(1);
 		for (const text of ['write the notes', 'The notes are in notes.md.', 'proj']) expect(summaryPrompts[0]).toContain(text);

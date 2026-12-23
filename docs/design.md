@@ -133,7 +133,9 @@ The hub needs these hooks, configured in the user settings so they cover every s
 | `Stop`, `StopFailure` | The turn ended, with the final reply or the error. `StopFailure` also comes when a request of Claude Code's own failed, as API errors below describes |
 | `Notification` | With `notification_type` `idle_prompt`, that the session has waited 60 s for input, which corrects a session the hub still thinks is working |
 
-`MessageDisplay` holds each batch of text until the hook returns, so the hub answers it immediately and does its work afterwards. Its hook entry gets a short timeout, so a hub that hangs delays the terminal by seconds at most.
+`MessageDisplay` holds each batch of text until the hook returns, so the hub answers it immediately and does its work afterwards. Its hook entry gets Claude Code's own default timeout of 10 seconds, so a hub that hangs delays each batch in the terminal by that much at most. It used to get 2 seconds and most other hooks 5, but on a busy machine starting `curl` alone can take longer, and what a cut-off hook carries never reaches the hub, so on 2026-12-23 the app showed 178 of the 2,450 characters of a reply. The other hooks except `PermissionRequest` now get 30 seconds.
+
+Claude Code runs the hooks of several batches at the same time, so they arrive in any order, and some arrive after `Stop`. Each carries its number within the message as `index`, and the hub joins them by it. `Stop` carries the whole final reply as `last_assistant_message`, so the hub completes from it a reply that still misses batches at the end of the turn, and ignores those that come later. A message before the final one that lost a batch keeps the gap until the hub reads the transcript again, as after a restart (measured on Claude Code with delayed and dropped hooks, 2026-12-23).
 
 The hooks are command hooks that run `curl ... || true`, not Claude Code's `http` hook type. `SessionStart` accepts only command hooks. A failed `http` hook also prints an error line in the terminal on every event while the hub is down, and the curl command fails silently instead (spike, 2026-10-26).
 

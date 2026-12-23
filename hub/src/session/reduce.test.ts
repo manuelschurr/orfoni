@@ -174,6 +174,43 @@ describe('reduce', () => {
 		]);
 	});
 
+	const batch = (messageId: string, index: number, delta: string, at: number, final = false) => hook('assistant_text', { messageId, index, final, delta }, at);
+	const replies = (model: SessionModel) => model.chat.flatMap((item) => (item.kind === 'assistant' ? [{ text: item.text, done: item.done }] : []));
+
+	// Claude Code runs the hooks of a message's batches at the same time, so on a busy machine they reach the hub in any order (measured 2026-12-23).
+	test('batches that arrive out of order still read in order, and the message is done once all of them are in', () => {
+		const early = run(started, prompted, batch('m1', 1, 'two\n', 3), batch('m1', 2, 'three', 4, true));
+		expect(replies(early)).toEqual([{ text: 'two\nthree', done: false }]);
+		expect(replies(reduce(early, batch('m1', 0, 'one\n', 5)))).toEqual([{ text: 'one\ntwo\nthree', done: true }]);
+	});
+
+	// Claude Code cuts off a hook that takes too long, and its text then never comes, while Stop carries the whole reply.
+	test('the end of the turn completes a reply that lost batches, and a batch that comes after it changes nothing', () => {
+		const reply = "Yes. I'd copy the setlist setup.\n\n1. A public repo.\n2. Obtainium.";
+		const cut = run(started, prompted, batch('m1', 0, "Yes. I'd copy the setlist setup.\n", 3), batch('m1', 2, '1. A public repo.\n', 4));
+		const ended = reduce(cut, hook('stop', { lastAssistantMessage: reply }, 5));
+		expect(replies(ended)).toEqual([{ text: reply, done: true }]);
+		expect(ended.chat.at(-1)).toMatchObject({ id: 'm1' });
+		expect(replies(run(started, prompted, batch('m1', 0, "Yes. I'd copy the setlist setup.\n", 3), hook('stop', { lastAssistantMessage: reply }, 4), batch('m1', 3, '2. Obtainium.', 5, true)))).toEqual([{ text: reply, done: true }]);
+	});
+
+	test('a reply none of whose batches came before the end of the turn shows once, also when they come after it', () => {
+		const ended = run(started, prompted, batch('m1', 0, 'Looking.', 3, true), hook('stop', { lastAssistantMessage: 'Two files.\nBoth fine.' }, 4));
+		expect(replies(ended)).toEqual([{ text: 'Looking.', done: true }, { text: 'Two files.\nBoth fine.', done: true }]);
+		const late = [batch('m2', 1, 'Both fine.', 5, true), batch('m2', 0, 'Two files.\n', 6)].reduce(reduce, ended);
+		expect(replies(late)).toEqual(replies(ended));
+		// The next message is not taken for a late part of that reply.
+		expect(replies([hook('prompt', { text: 'and now?' }, 7), batch('m3', 0, 'Now three.', 8, true)].reduce(reduce, late)).at(-1)).toEqual({ text: 'Now three.', done: true });
+	});
+
+	test('the end of the turn adds nothing to a reply that is there already, and nothing for a turn without one', () => {
+		const whole = run(started, prompted, batch('m1', 0, 'Done.\n', 3), batch('m1', 1, '', 4, true));
+		expect(reduce(whole, hook('stop', { lastAssistantMessage: 'Done.' }, 5)).chat).toEqual(whole.chat);
+		expect(reduce(whole, hook('stop', { lastAssistantMessage: null }, 5)).chat).toEqual(whole.chat);
+		// The same words as the turn before are a reply of their own.
+		expect(replies([hook('stop', { lastAssistantMessage: 'Done.' }, 5), hook('prompt', { text: 'again' }, 6), hook('stop', { lastAssistantMessage: 'Done.' }, 7)].reduce(reduce, whole))).toHaveLength(2);
+	});
+
 	test('assistant_text for a second message starts a second assistant item', () => {
 		const model = run(
 			started,

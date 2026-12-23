@@ -19,6 +19,10 @@ export interface SessionModel {
 	stateSince: number;
 	claudeSessionId: ClaudeSessionId;
 	chat: ChatItem[];
+	// The batches of text that came so far of each message that misses some, by message ID.
+	arriving: ReadonlyMap<string, Batches>;
+	// The last turn's reply, when none of its batches had come by the end of the turn, and the message they belong to once one has.
+	early: { reply: string; messageId: string | null } | null;
 	// What names the session while it has no title, which a restart keeps, unlike the chat.
 	firstPrompt: string | null;
 	openRequests: RequestId[];
@@ -56,6 +60,12 @@ export interface SessionModel {
 	continuing: boolean;
 	// Your messages for later, in the order they go. They belong to the session and not to its conversation, so /clear keeps them, and so do Stop and a hub restart.
 	scheduled: Scheduled[];
+}
+
+// Claude Code hands over a message in batches of lines and numbers them. It runs their hooks at the same time, so they arrive in any order. last is the number of the final one, once that has come.
+interface Batches {
+	deltas: ReadonlyMap<number, string>;
+	last: number | null;
 }
 
 // A message that a model refused, from the turn that failed on it until Claude gets somewhere with it on another model. tried holds the models it has been on, the first that refused it leading.
@@ -99,13 +109,14 @@ export type SessionInput =
 
 type ToolItem = Extract<ChatItem, { kind: 'tool' }>;
 type AssistantItem = Extract<ChatItem, { kind: 'assistant' }>;
+type AssistantText = Extract<HookEvent, { type: 'assistant_text' }>;
 
 export function endsSession(event: HookEvent): boolean {
 	return event.type === 'session_end' && event.reason !== 'clear' && event.reason !== 'resume';
 }
 
 export function emptySession(at: number, claudeSessionId: ClaudeSessionId): SessionModel {
-	return { state: 'idle', stateSince: at, claudeSessionId, chat: [], firstPrompt: null, openRequests: [], viewing: false, chatStartedAt: null, summary: null, taskList: [], pendingTaskCalls: [], memory: null, shells: [], statusLine: null, ranOn: null, activity: null, permissionMode: null, turnFrom: null, push: null, lastTurnEndedAt: null, lastViewedAt: null, lastActiveAt: at, limit: null, apiError: null, continues: 0, refusal: null, modelSwitch: null, continuing: false, scheduled: [] };
+	return { state: 'idle', stateSince: at, claudeSessionId, chat: [], arriving: new Map(), early: null, firstPrompt: null, openRequests: [], viewing: false, chatStartedAt: null, summary: null, taskList: [], pendingTaskCalls: [], memory: null, shells: [], statusLine: null, ranOn: null, activity: null, permissionMode: null, turnFrom: null, push: null, lastTurnEndedAt: null, lastViewedAt: null, lastActiveAt: at, limit: null, apiError: null, continues: 0, refusal: null, modelSwitch: null, continuing: false, scheduled: [] };
 }
 
 export function unread({ lastTurnEndedAt, lastViewedAt }: Pick<SessionModel, 'lastTurnEndedAt' | 'lastViewedAt'>): boolean {
@@ -214,6 +225,51 @@ function isAssistant(messageId: string) {
 	return (item: ChatItem): item is AssistantItem => item.kind === 'assistant' && item.id === messageId;
 }
 
+function inBatchOrder({ deltas }: Batches): [number, string][] {
+	return [...deltas].sort(([a], [b]) => a - b);
+}
+
+// Whether the batches that came can be parts of the reply: the first one at its start, and the others after it in their order.
+function partsOf(reply: string, batches: Batches): boolean {
+	let from = 0;
+	return inBatchOrder(batches).every(([index, delta]) => {
+		const at = reply.indexOf(delta.trimEnd(), from);
+		from = at + delta.trimEnd().length;
+		return index === 0 ? at === 0 : at !== -1;
+	});
+}
+
+function readText(model: SessionModel, { messageId, index, delta, final }: AssistantText, at: number): SessionModel {
+	const { early } = model;
+	if (early?.messageId === messageId || model.chat.find(isAssistant(messageId))?.done) return model;
+	const before = model.arriving.get(messageId);
+	const batches: Batches = { deltas: new Map(before?.deltas).set(index, delta), last: final ? index : (before?.last ?? null) };
+	if (early !== null && early.messageId === null && partsOf(early.reply, batches)) return { ...model, early: { ...early, messageId } };
+	const done = batches.last !== null && batches.deltas.size === batches.last + 1;
+	const arriving = new Map(model.arriving);
+	if (done) arriving.delete(messageId);
+	else arriving.set(messageId, batches);
+	const text = inBatchOrder(batches).map(([, part]) => part).join('');
+	return { ...(final ? active(model, at) : model), arriving, chat: upsert(model.chat, isAssistant(messageId), () => ({ kind: 'assistant', id: messageId, text, done })) };
+}
+
+// Stop can overtake the last batches of the reply, and those whose hook Claude Code cut off never come, but it carries the whole reply itself.
+function completeReply(before: SessionModel, reply: string | null): SessionModel {
+	const model = before.early === null ? before : { ...before, early: null };
+	if (reply === null || reply.trim() === '') return model;
+	const prompt = model.chat.findLastIndex((item) => item.kind === 'user');
+	const shown = model.chat.findLast((item, index): item is AssistantItem => {
+		if (item.kind !== 'assistant') return false;
+		const batches = model.arriving.get(item.id);
+		return batches ? partsOf(reply, batches) : index > prompt && item.text.trim() === reply.trim();
+	});
+	if (shown?.done) return model;
+	if (!shown) return { ...model, early: { reply, messageId: null }, chat: [...model.chat, { kind: 'assistant', id: `reply-${randomUUID()}`, text: reply, done: true }] };
+	const arriving = new Map(model.arriving);
+	arriving.delete(shown.id);
+	return { ...model, arriving, chat: upsert(model.chat, isAssistant(shown.id), () => ({ ...shown, text: reply, done: true })) };
+}
+
 function closeRequest(model: SessionModel, requestId: RequestId, outcome: RequestOutcome | 'withdrawn', after: SessionStateKind, at: number): SessionModel {
 	const openRequests = model.openRequests.filter((id) => id !== requestId);
 	const next = {
@@ -271,7 +327,7 @@ function step(model: SessionModel, input: SessionInput): SessionModel {
 			switch (event.type) {
 				case 'session_start': {
 					const fresh = event.source === 'clear' || event.claudeSessionId !== model.claudeSessionId;
-					const next = fresh ? { ...model, claudeSessionId: event.claudeSessionId, chat: [], firstPrompt: null, summary: null, taskList: [], pendingTaskCalls: [], continues: 0, refusal: null, modelSwitch: null } : model;
+					const next = fresh ? { ...model, claudeSessionId: event.claudeSessionId, chat: [], arriving: new Map(), early: null, firstPrompt: null, summary: null, taskList: [], pendingTaskCalls: [], continues: 0, refusal: null, modelSwitch: null } : model;
 					return event.source === 'compact' ? next : enter(next, 'idle', at);
 				}
 				case 'prompt': {
@@ -282,15 +338,7 @@ function step(model: SessionModel, input: SessionInput): SessionModel {
 					return enter({ ...model, chat: [...model.chat, ...items], firstPrompt: model.firstPrompt ?? namingPrompt(items), turnFrom: yours ? 'you' : 'task', lastActiveAt: at, continues: fromYou ? 0 : model.continues, refusal: fromYou ? null : model.refusal, continuing: false }, 'working', at);
 				}
 				case 'assistant_text':
-					return {
-						...(event.final ? active(model, at) : model),
-						chat: upsert(model.chat, isAssistant(event.messageId), (existing) => ({
-							kind: 'assistant',
-							id: event.messageId,
-							text: (existing?.text ?? '') + event.delta,
-							done: event.final,
-						})),
-					};
+					return readText(model, event, at);
 				case 'tool_start': {
 					const push = event.name === 'PushNotification' ? PushInput.safeParse(event.input) : undefined;
 					const pushed = gotSomewhere(push?.success ? { ...model, push: { message: push.data.message, at } } : model);
@@ -333,7 +381,7 @@ function step(model: SessionModel, input: SessionInput): SessionModel {
 						})),
 					};
 				case 'stop':
-					return endTurn(tookMessage(gotSomewhere(active(model, at))), at);
+					return endTurn(completeReply(tookMessage(gotSomewhere(active(model, at))), event.lastAssistantMessage), at);
 				case 'stop_failure':
 					return enter(failedOn(noticed(active(model, at), event.lastAssistantMessage ?? event.error, at), event.error, at), 'failed', at);
 				case 'session_end':
