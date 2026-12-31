@@ -285,7 +285,7 @@ test('a tap on the notification of a session that needs approval opens orfoni on
 });
 
 // Android can end orfoni's process in the background while its notification stays, and the tap then starts orfoni before its page listens.
-test('a tap on a notification after Android ended orfoni starts it on that session', async () => {
+test('a tap on a notification after Android ended orfoni starts it on that session, and the back gesture shows the session list', async () => {
 	const tag = randomUUID().slice(0, 8);
 	await logIn(await freshApp());
 	await untilNotified('orfoni is connected', 15_000);
@@ -299,6 +299,12 @@ test('a tap on a notification after Android ended orfoni starts it on that sessi
 	await tapNotification(`cold ${tag}`);
 	const page = await appPage();
 	await expect(page.getByRole('main').getByRole('heading', { level: 1, name: `cold ${tag}` })).toBeVisible({ timeout: 60_000 });
+
+	// Nobody has touched this page yet, so its WebView reports nothing to go back to, and the back gesture still has to show the list rather than leave orfoni.
+	adb('shell', 'input', 'keyevent', 'KEYCODE_BACK');
+	await expect(page.getByRole('navigation', { name: 'Sessions' })).toBeVisible();
+	await expect(page.getByRole('main').getByRole('heading', { level: 1 })).toBeHidden();
+	expect(focusedWindow()).toContain(PACKAGE);
 });
 
 // Android's picker opens on recent files, or on a folder it remembers, so the file may need the Downloads folder first.

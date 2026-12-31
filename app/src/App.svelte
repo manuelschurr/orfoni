@@ -5,7 +5,7 @@
 
 <script lang="ts">
 	import type { HubStatus, SessionId, SessionRef, SessionSummary } from '@orfoni/protocol';
-	import { getVersion } from '@tauri-apps/api/app';
+	import { getVersion, onBackButtonPress } from '@tauri-apps/api/app';
 	import { isTauri } from '@tauri-apps/api/core';
 	import { getCurrentWindow } from '@tauri-apps/api/window';
 	import { onMount } from 'svelte';
@@ -14,7 +14,7 @@
 	import { HubClient, type Result } from './lib/hub-client.svelte';
 	import { askToNotify, onNoticeClick } from './lib/notices';
 	import { Setup } from './lib/setup.svelte';
-	import { loadSettings, saveSettings } from './lib/tauri-transport';
+	import { loadSettings, onAndroid, saveSettings } from './lib/tauri-transport';
 	import { findUpdate } from './lib/updates';
 	import type { TerminalTransport } from './lib/transport';
 	import ChatView from './lib/ui/ChatView.svelte';
@@ -72,8 +72,9 @@
 		if (front.layer === 'tasks') return session?.taskList?.length ? 'tasks' : null;
 		return terminals.length > 0 ? 'terminal' : null;
 	});
-	// What a narrow window stacks over the session list. Each has an entry in the history, so Android's back gesture closes the front one and leaves the app at the list.
+	// What a narrow window stacks over the session list. Each has an entry in the history, so going back closes the front one.
 	const depth = $derived(!narrow.current || screen === 'list' ? 0 : overlay ? 2 : 1);
+	const stacked = $derived(depth > 0);
 	// The entries this page pushed. A reload stays on the entry it was on, so the count starts from there.
 	let pushed: number = (history.state as { layers?: number } | null)?.layers ?? 0;
 
@@ -139,7 +140,20 @@
 		}
 	}
 
-	// Going back from Android's gesture or the browser closes what the entries left behind stood for. Going back from syncHistory arrives here with nothing left to close.
+	// Android's WebView skips history entries pushed without a touch in the page, such as the one of a session a tapped notice opened, and Tauri then leaves the app. So the app takes the back gesture itself while something covers the list, and leaves it to Android at the list.
+	$effect(() => {
+		if (!stacked || !isTauri() || !onAndroid()) return;
+		const listener = onBackButtonPress(closeFront);
+		listener.catch((error: unknown) => console.warn('back gesture', error));
+		return () => void listener.then((back) => back.unregister()).catch(() => {});
+	});
+
+	function closeFront(): void {
+		if (overlay) front = null;
+		else void client?.select(null);
+	}
+
+	// Going back in the browser, or by Android's gesture before the app listens for it, closes what the entries left behind stood for. Going back from syncHistory arrives here with nothing left to close.
 	function popped(event: PopStateEvent): void {
 		const at = (event.state as { layers?: number } | null)?.layers ?? 0;
 		if (at === pushed) return;

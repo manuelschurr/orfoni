@@ -34,9 +34,13 @@ export interface KeyInfo {
 	fingerprint: string;
 }
 
+export function onAndroid(): boolean {
+	return /Android/.test(navigator.userAgent);
+}
+
 // A phone has no ~/.ssh to point at, so orfoni keeps a key of its own there, in its app data.
 export function usesAppKey(): boolean {
-	return /Android/.test(navigator.userAgent);
+	return onAndroid();
 }
 
 export function keyInfo(): Promise<KeyInfo | null> {

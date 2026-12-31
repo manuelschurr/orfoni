@@ -160,7 +160,7 @@ function notifications(): { title: string; body?: string; extra?: Record<string,
 
 // `results` answers other requests by their method.
 function withSessions(sessions: ReturnType<typeof summary>[], others: ReturnType<typeof otherSession>[] = [], results: Record<string, unknown> = {}) {
-	const hub = { line: (_message: unknown) => {}, click: (_message: unknown) => {}, requests: [] as Record<string, unknown>[] };
+	const hub = { line: (_message: unknown) => {}, click: (_message: unknown) => {}, back: null as (() => void) | null, requests: [] as Record<string, unknown>[] };
 	const commands = inTauri((cmd, args, push) => {
 		switch (cmd) {
 			case 'settings_get':
@@ -187,6 +187,15 @@ function withSessions(sessions: ReturnType<typeof summary>[], others: ReturnType
 				hub.click = (message) => globals.__TAURI_INTERNALS__.runCallback(channel.id, { index: index++, message });
 				return null;
 			}
+			case 'plugin:app|register_listener': {
+				const channel = args.handler as { id: number };
+				let index = 0;
+				hub.back = () => globals.__TAURI_INTERNALS__.runCallback(channel.id, { index: index++, message: { canGoBack: false } });
+				return null;
+			}
+			case 'plugin:app|remove_listener':
+				hub.back = null;
+				return null;
 			default:
 				return null;
 		}
@@ -562,6 +571,41 @@ test("on a narrow screen, going back in the history, as Android's back gesture d
 	await waitFor(() => expect(screen.queryByRole('heading', { level: 1 })).toBeNull());
 	expect(layers()).toBe(0);
 	expect(screen.getByRole('button', { name: /^Fix the login page/ }).getAttribute('aria-current')).toBeNull();
+});
+
+// Android's WebView reports nothing to go back to when a layer opened without a touch in the page, as a tapped notice does, and Tauri then leaves the app.
+test('on Android, the back gesture closes what is open over the session list one by one, also where the WebView could not go back, and is left to Android at the list', async () => {
+	stubMedia(narrowWindow);
+	vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Mozilla/5.0 (Linux; Android 12; AC2003; wv) AppleWebKit/537.36');
+	const { hub } = withSessions([ranging]);
+	render(App);
+	await fireEvent.click(await screen.findByRole('button', { name: /^Range the pairs/ }));
+	await fireEvent.click(await screen.findByRole('button', { name: 'Show the task list, 1 of 2 done' }));
+	await waitFor(() => expect(hub.back).not.toBeNull());
+	await waitFor(() => expect(layers()).toBe(2));
+
+	hub.back!();
+	await waitFor(() => expect(screen.queryByRole('dialog', { name: /^Tasks/ })).toBeNull());
+	expect(screen.getByRole('heading', { level: 1, name: 'Range the pairs' })).toBeTruthy();
+	await waitFor(() => expect(layers()).toBe(1));
+
+	hub.back!();
+	await waitFor(() => expect(screen.queryByRole('heading', { level: 1 })).toBeNull());
+	expect(screen.getByRole('button', { name: /^Range the pairs/ })).toBeTruthy();
+	await waitFor(() => expect(layers()).toBe(0));
+	await waitFor(() => expect(hub.back).toBeNull());
+});
+
+test('away from Android, the app does not listen for the back gesture', async () => {
+	stubMedia(narrowWindow);
+	const { commands } = withSessions([summary('a1', 'idle', { title: 'Fix the login page' })]);
+	render(App);
+	await fireEvent.click(await screen.findByRole('button', { name: /^Fix the login page/ }));
+	await waitFor(() => expect(layers()).toBe(1));
+	expect(commands).not.toContain('plugin:app|register_listener');
+
+	await fireEvent.click(screen.getByRole('button', { name: 'Back to the sessions' }));
+	await waitFor(() => expect(layers()).toBe(0));
 });
 
 test('on a narrow screen, going back closes a session outside orfoni like one of its own', async () => {
