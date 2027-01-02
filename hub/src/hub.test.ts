@@ -3143,10 +3143,11 @@ describe('API errors', () => {
 });
 
 describe('refusals', () => {
+	const OPUS_5_6 = 'claude-opus-5-6';
 	const OPUS_5_5 = 'claude-opus-5-5';
-	const OPUS_4_8 = 'claude-opus-4-8';
 	const FABLE = 'claude-fable-5-2';
-	const NAMES: Record<string, string> = { [OPUS_5_5]: 'Opus 5.5', [OPUS_4_8]: 'Opus 4.8', [FABLE]: 'Fable 5.2' };
+	const OPUS_4_8 = 'claude-opus-4-8';
+	const NAMES: Record<string, string> = { [OPUS_5_6]: 'Opus 5.6', [OPUS_5_5]: 'Opus 5.5', [FABLE]: 'Fable 5.2', [OPUS_4_8]: 'Opus 4.8' };
 	const refusedText = (model: string) => `API Error: ${NAMES[model]} can't help with this. Start a new session to continue.`;
 	const MALFORMED = 'API Error: 400 The request was malformed.';
 	const launches = () => fake.of('newSession').map(([, , , command]) => command as string[]);
@@ -3171,7 +3172,7 @@ describe('refusals', () => {
 	async function onOpus(client: TestClient) {
 		transcript = recordedConversation();
 		const session = await ready(client);
-		hub.status(session.id, JSON.stringify({ model: { id: OPUS_5_5, display_name: 'Opus 5.5' }, effort: { level: 'high' } }));
+		hub.status(session.id, JSON.stringify({ model: { id: OPUS_5_6, display_name: 'Opus 5.6' }, effort: { level: 'high' } }));
 		await hub.hook(session.id, body('UserPromptSubmit', session.claude, { prompt: 'Write the report' }));
 		return session;
 	}
@@ -3187,14 +3188,14 @@ describe('refusals', () => {
 		await hub.hook(id, body('UserPromptSubmit', claude, { prompt: 'continue' }));
 	}
 
-	test('a message Opus 5.5 refused goes on with Opus 4.8 on the same conversation, which gets continue, with a notice in the chat and none that the session failed', async () => {
+	test('a message Opus 5.6 refused goes on with Opus 5.5 on the same conversation, which gets continue, with a notice in the chat and none that the session failed', async () => {
 		const client = await startHub();
 		const { id, claude, settings } = await onOpus(client);
-		await refuse(id, claude, OPUS_5_5);
+		await refuse(id, claude, OPUS_5_6);
 		await untilRealTime(() => launches().length === 2);
 		expect(fake.of('killSession')).toEqual([[`orfoni-${id}`]]);
-		expect(launches()[1]).toEqual(['claude', `--resume=${claude}`, '--settings', settings, '--model', OPUS_4_8, '--effort', 'high', '--permission-mode', 'default', '--', 'continue']);
-		expect(notices(client, id)).toEqual([refusedText(OPUS_5_5), 'Opus 5.5 refused this message, so orfoni sends it to Opus 4.8.']);
+		expect(launches()[1]).toEqual(['claude', `--resume=${claude}`, '--settings', settings, '--model', OPUS_5_5, '--effort', 'high', '--permission-mode', 'default', '--', 'continue']);
+		expect(notices(client, id)).toEqual([refusedText(OPUS_5_6), 'Opus 5.6 refused this message, so orfoni sends it to Opus 5.5.']);
 		await takeContinue(id, claude, 1);
 		expect(fake.of('submit')).toEqual([]);
 		expect(client.session(id)).toMatchObject({ state: 'working', limit: null, apiError: null });
@@ -3203,26 +3204,31 @@ describe('refusals', () => {
 		expect(logs).toEqual([]);
 	});
 
-	test('a further refusal moves the message on to Fable, and once Fable refuses it too nothing starts again, the chat says so, and the apps hear the session failed', async () => {
+	test('each further refusal moves the message on, to Fable and then Opus 4.8, and once Opus 4.8 refuses it too nothing starts again, the chat says so, and the apps hear the session failed', async () => {
 		const client = await startHub();
 		const { id, claude } = await onOpus(client);
-		await refuse(id, claude, OPUS_5_5);
+		await refuse(id, claude, OPUS_5_6);
 		await untilRealTime(() => launches().length === 2);
 		await takeContinue(id, claude, 1);
-		await refuse(id, claude, OPUS_4_8);
+		await refuse(id, claude, OPUS_5_5);
 		await untilRealTime(() => launches().length === 3);
 		expect(launches()[2]).toContain(FABLE);
-		expect(notices(client, id).at(-1)).toBe('Opus 4.8 refused this message, so orfoni sends it to Fable 5.2.');
+		expect(notices(client, id).at(-1)).toBe('Opus 5.5 refused this message, so orfoni sends it to Fable 5.2.');
 		await takeContinue(id, claude, 2);
+		await refuse(id, claude, FABLE);
+		await untilRealTime(() => launches().length === 4);
+		expect(launches()[3]).toContain(OPUS_4_8);
+		expect(notices(client, id).at(-1)).toBe('Fable 5.2 refused this message, so orfoni sends it to Opus 4.8.');
+		await takeContinue(id, claude, 3);
 		expect(failedNotices(client)).toEqual([]);
 
-		await refuse(id, claude, FABLE);
+		await refuse(id, claude, OPUS_4_8);
 		await untilRealTime(() => failedNotices(client).length === 1);
-		expect(notices(client, id).at(-1)).toBe('Opus 5.5, Opus 4.8 and Fable 5.2 refused this message, so orfoni tries no other model.');
+		expect(notices(client, id).at(-1)).toBe('Opus 5.6, Opus 5.5, Fable 5.2 and Opus 4.8 refused this message, so orfoni tries no other model.');
 		expect(client.session(id)).toMatchObject({ state: 'failed' });
 		await vi.advanceTimersByTimeAsync(600_000);
-		expect(launches()).toHaveLength(3);
-		expect(continues()).toHaveLength(2);
+		expect(launches()).toHaveLength(4);
+		expect(continues()).toHaveLength(3);
 		expect(logs).toEqual([]);
 	});
 
@@ -3240,18 +3246,21 @@ describe('refusals', () => {
 	test('a message from you after a switch starts the models afresh, so a refusal after it can go back to the model that refused first', async () => {
 		const client = await startHub();
 		const { id, claude } = await onOpus(client);
-		await refuse(id, claude, OPUS_5_5);
+		await refuse(id, claude, OPUS_5_6);
 		await untilRealTime(() => launches().length === 2);
 		await takeContinue(id, claude, 1);
 		await hub.hook(id, body('Stop', claude));
 		await hub.hook(id, body('UserPromptSubmit', claude, { prompt: 'Now write the summary' }));
-		await refuse(id, claude, OPUS_4_8);
+		await refuse(id, claude, OPUS_5_5);
 		await untilRealTime(() => launches().length === 3);
 		await takeContinue(id, claude, 2);
 		await refuse(id, claude, FABLE);
 		await untilRealTime(() => launches().length === 4);
-		expect(launches()[3]).toContain(OPUS_5_5);
-		expect(notices(client, id).at(-1)).toBe('Fable 5.2 refused this message, so orfoni sends it to Opus 5.5.');
+		await takeContinue(id, claude, 3);
+		await refuse(id, claude, OPUS_4_8);
+		await untilRealTime(() => launches().length === 5);
+		expect(launches()[4]).toContain(OPUS_5_6);
+		expect(notices(client, id).at(-1)).toBe('Opus 4.8 refused this message, so orfoni sends it to Opus 5.6.');
 	});
 
 	test('Stop while the hub ends Claude Code to start it on another model keeps it from starting again', async () => {
@@ -3259,7 +3268,7 @@ describe('refusals', () => {
 		const { id, claude } = await onOpus(client);
 		writeStat(1000, '1');
 		const running = vi.spyOn(Registry.prototype, 'running');
-		await refuse(id, claude, OPUS_5_5);
+		await refuse(id, claude, OPUS_5_6);
 		await untilRealTime(() => fake.of('killSession').length > 0);
 		await client.ok('stopSession', { sessionId: id });
 		rmSync(join(dir, 'root/proc/1000'), { recursive: true, force: true });
@@ -3274,12 +3283,12 @@ describe('refusals', () => {
 	test('a Claude Code that does not take the continue within 30 s says so in the chat, and nothing more is sent', async () => {
 		const client = await startHub();
 		const { id, claude } = await onOpus(client);
-		await refuse(id, claude, OPUS_5_5);
+		await refuse(id, claude, OPUS_5_6);
 		await untilRealTime(() => launches().length === 2);
 		await step(31_000);
 		await untilRealTime(() => notices(client, id).length === 3);
-		expect(notices(client, id).at(-1)).toBe('orfoni could not send this message to Opus 4.8: claude did not confirm the message within 30 s');
-		expect(logs).toEqual([`orfoni-hub: moving the refused message of session ${id} to ${OPUS_4_8} failed: claude did not confirm the message within 30 s`]);
+		expect(notices(client, id).at(-1)).toBe('orfoni could not send this message to Opus 5.5: claude did not confirm the message within 30 s');
+		expect(logs).toEqual([`orfoni-hub: moving the refused message of session ${id} to ${OPUS_5_5} failed: claude did not confirm the message within 30 s`]);
 		await vi.advanceTimersByTimeAsync(600_000);
 		expect(continues()).toHaveLength(1);
 		expect(fake.of('submit')).toEqual([]);
@@ -3290,36 +3299,36 @@ describe('refusals', () => {
 	test('a switch of model tells the apps once, as a push by the title of the session, and the session says which model refused and where it went while it runs there', async () => {
 		const client = await startHub();
 		const { id, claude } = await onOpus(client);
-		await refuse(id, claude, OPUS_5_5);
+		await refuse(id, claude, OPUS_5_6);
 		await untilRealTime(() => launches().length === 2);
-		expect(pushNotices(client)).toEqual([{ type: 'notice', sessionId: id, kind: 'push', title: 'Write the report', body: 'Opus 5.5 refused a message in proj, so orfoni moved the session to Opus 4.8' }]);
-		expect(client.session(id)?.modelSwitch).toEqual({ refusedBy: [OPUS_5_5], to: OPUS_4_8 });
+		expect(pushNotices(client)).toEqual([{ type: 'notice', sessionId: id, kind: 'push', title: 'Write the report', body: 'Opus 5.6 refused a message in proj, so orfoni moved the session to Opus 5.5' }]);
+		expect(client.session(id)?.modelSwitch).toEqual({ refusedBy: [OPUS_5_6], to: OPUS_5_5 });
 		await takeContinue(id, claude, 1);
-		reportModel(id, OPUS_4_8);
+		reportModel(id, OPUS_5_5);
 		await hub.hook(id, body('Stop', claude));
-		expect(client.session(id)?.modelSwitch).toEqual({ refusedBy: [OPUS_5_5], to: OPUS_4_8 });
+		expect(client.session(id)?.modelSwitch).toEqual({ refusedBy: [OPUS_5_6], to: OPUS_5_5 });
 		expect(pushNotices(client)).toHaveLength(1);
 	});
 
 	test('a second switch tells the apps again, naming both models that refused', async () => {
 		const client = await startHub();
 		const { id, claude } = await onOpus(client);
-		await refuse(id, claude, OPUS_5_5);
+		await refuse(id, claude, OPUS_5_6);
 		await untilRealTime(() => launches().length === 2);
 		await takeContinue(id, claude, 1);
-		await refuse(id, claude, OPUS_4_8);
+		await refuse(id, claude, OPUS_5_5);
 		await untilRealTime(() => launches().length === 3);
-		expect(pushNotices(client).map((notice) => notice.type === 'notice' && notice.body)).toEqual(['Opus 5.5 refused a message in proj, so orfoni moved the session to Opus 4.8', 'Opus 5.5 and Opus 4.8 refused a message in proj, so orfoni moved the session to Fable 5.2']);
-		expect(client.session(id)?.modelSwitch).toEqual({ refusedBy: [OPUS_5_5, OPUS_4_8], to: FABLE });
+		expect(pushNotices(client).map((notice) => notice.type === 'notice' && notice.body)).toEqual(['Opus 5.6 refused a message in proj, so orfoni moved the session to Opus 5.5', 'Opus 5.6 and Opus 5.5 refused a message in proj, so orfoni moved the session to Fable 5.2']);
+		expect(client.session(id)?.modelSwitch).toEqual({ refusedBy: [OPUS_5_6, OPUS_5_5], to: FABLE });
 	});
 
 	test('the session no longer says it moved once Claude Code reports another model, such as one picked in the app', async () => {
 		const client = await startHub();
 		const { id, claude } = await onOpus(client);
-		await refuse(id, claude, OPUS_5_5);
+		await refuse(id, claude, OPUS_5_6);
 		await untilRealTime(() => launches().length === 2);
 		await takeContinue(id, claude, 1);
-		reportModel(id, OPUS_4_8);
+		reportModel(id, OPUS_5_5);
 		reportModel(id, 'claude-sonnet-4-6');
 		expect(client.session(id)?.modelSwitch).toBeNull();
 	});
@@ -3327,15 +3336,15 @@ describe('refusals', () => {
 	test('a hub restart keeps that the session moved to another model, without telling the apps again', async () => {
 		const client = await startHub();
 		const { id, claude } = await onOpus(client);
-		await refuse(id, claude, OPUS_5_5);
+		await refuse(id, claude, OPUS_5_6);
 		await untilRealTime(() => launches().length === 2);
 		await untilRealTime(() => existsSync(join(dir, 'state.json')) && (JSON.parse(readFileSync(join(dir, 'state.json'), 'utf8')) as { sessions: { modelSwitch?: unknown }[] }).sessions.some((session) => session.modelSwitch));
 		hub.close();
 
 		const after = await startHub(fakeTmux([`orfoni-${id}`]));
-		expect(((await after.ok('listSessions', {})) as SessionSummary[])[0]?.modelSwitch).toEqual({ refusedBy: [OPUS_5_5], to: OPUS_4_8 });
-		reportModel(id, OPUS_4_8);
-		expect(after.session(id)?.modelSwitch).toEqual({ refusedBy: [OPUS_5_5], to: OPUS_4_8 });
+		expect(((await after.ok('listSessions', {})) as SessionSummary[])[0]?.modelSwitch).toEqual({ refusedBy: [OPUS_5_6], to: OPUS_5_5 });
+		reportModel(id, OPUS_5_5);
+		expect(after.session(id)?.modelSwitch).toEqual({ refusedBy: [OPUS_5_6], to: OPUS_5_5 });
 		expect(pushNotices(after)).toEqual([]);
 	});
 });

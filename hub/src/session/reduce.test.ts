@@ -491,15 +491,16 @@ describe('reduce', () => {
 	});
 
 	describe('a refusal', () => {
+		const OPUS_5_6 = 'claude-opus-5-6';
 		const OPUS_5_5 = 'claude-opus-5-5';
-		const OPUS_4_8 = 'claude-opus-4-8';
 		const FABLE = 'claude-fable-5-2';
-		const refused = (at: number) => hook('stop_failure', { error: 'invalid_request', lastAssistantMessage: "API Error: Opus 5.5's safeguards flagged this message", transcriptPath: null }, at);
+		const OPUS_4_8 = 'claude-opus-4-8';
+		const refused = (at: number) => hook('stop_failure', { error: 'invalid_request', lastAssistantMessage: "API Error: Opus 5.6's safeguards flagged this message", transcriptPath: null }, at);
 		const read = (model: string | null, at: number): SessionInput => ({ kind: 'refusal_read', model, at });
 		const continuing = (at: number): SessionInput => ({ kind: 'continuing', at });
 		const sent = (at: number) => hook('prompt', { text: 'continue' }, at);
 		const notices = (model: SessionModel) => model.chat.flatMap((item) => (item.kind === 'notice' ? [item.text] : []));
-		const switched = [started, prompted, refused(3), read(OPUS_5_5, 4), continuing(5), sent(6)];
+		const switched = [started, prompted, refused(3), read(OPUS_5_6, 4), continuing(5), sent(6)];
 
 		test('a turn that fails on invalid_request leaves a refusal for the hub to read the transcript for, and one on another error leaves none', () => {
 			expect(run(started, prompted, refused(3))).toMatchObject({ state: 'failed', refusal: { step: 'reading', tried: [] } });
@@ -509,42 +510,42 @@ describe('reduce', () => {
 		});
 
 		test('a model the transcript names as the refuser sends the message to the next model, and the chat says so', () => {
-			const model = run(started, prompted, refused(3), read(OPUS_5_5, 4));
-			expect(model).toMatchObject({ state: 'failed', refusal: { step: 'switching', tried: [OPUS_5_5], to: OPUS_4_8 } });
-			expect(notices(model).at(-1)).toBe('Opus 5.5 refused this message, so orfoni sends it to Opus 4.8.');
-			expect(run(started, prompted, refused(3), read('claude-sonnet-4-6', 4)).refusal).toEqual({ step: 'switching', tried: ['claude-sonnet-4-6'], to: FABLE });
+			const model = run(started, prompted, refused(3), read(OPUS_5_6, 4));
+			expect(model).toMatchObject({ state: 'failed', refusal: { step: 'switching', tried: [OPUS_5_6], to: OPUS_5_5 } });
+			expect(notices(model).at(-1)).toBe('Opus 5.6 refused this message, so orfoni sends it to Opus 5.5.');
+			expect(run(started, prompted, refused(3), read('claude-sonnet-4-6', 4)).refusal).toEqual({ step: 'switching', tried: ['claude-sonnet-4-6'], to: OPUS_5_6 });
 		});
 
 		test('a read that finds no refusal ends it, and a read with nothing to read changes nothing', () => {
 			expect(run(started, prompted, refused(3), read(null, 4)).refusal).toBeNull();
-			const before = run(started, prompted, refused(3), read(OPUS_5_5, 4));
-			expect(reduce(before, read(OPUS_4_8, 5))).toEqual(before);
-			expect(run(started, prompted, read(OPUS_5_5, 4))).toMatchObject({ refusal: null, chat: [{ kind: 'user', text: 'hi' }] });
+			const before = run(started, prompted, refused(3), read(OPUS_5_6, 4));
+			expect(reduce(before, read(OPUS_5_5, 5))).toEqual(before);
+			expect(run(started, prompted, read(OPUS_5_6, 4))).toMatchObject({ refusal: null, chat: [{ kind: 'user', text: 'hi' }] });
 		});
 
 		test('the continue after a switch counts toward no limit or API error and says nothing more, and the hub sending it is not a message from you', () => {
-			const model = run(started, prompted, refused(3), read(OPUS_5_5, 4), continuing(5));
-			expect(model).toMatchObject({ continues: 0, continuing: true, refusal: { step: 'sent', tried: [OPUS_5_5, OPUS_4_8] } });
-			expect(notices(model)).toEqual(["API Error: Opus 5.5's safeguards flagged this message", 'Opus 5.5 refused this message, so orfoni sends it to Opus 4.8.']);
-			expect(run(...switched)).toMatchObject({ state: 'working', continuing: false, refusal: { step: 'sent', tried: [OPUS_5_5, OPUS_4_8] } });
+			const model = run(started, prompted, refused(3), read(OPUS_5_6, 4), continuing(5));
+			expect(model).toMatchObject({ continues: 0, continuing: true, refusal: { step: 'sent', tried: [OPUS_5_6, OPUS_5_5] } });
+			expect(notices(model)).toEqual(["API Error: Opus 5.6's safeguards flagged this message", 'Opus 5.6 refused this message, so orfoni sends it to Opus 5.5.']);
+			expect(run(...switched)).toMatchObject({ state: 'working', continuing: false, refusal: { step: 'sent', tried: [OPUS_5_6, OPUS_5_5] } });
 		});
 
-		test('a further refusal moves on from the models the message has been on, and once all three refused it the chat says so and orfoni stops', () => {
-			const twice = run(...switched, refused(7), read(OPUS_4_8, 8));
-			expect(twice.refusal).toEqual({ step: 'switching', tried: [OPUS_5_5, OPUS_4_8], to: FABLE });
-			expect(notices(twice).at(-1)).toBe('Opus 4.8 refused this message, so orfoni sends it to Fable 5.2.');
-			const all = run(...switched, refused(7), read(OPUS_4_8, 8), continuing(9), sent(10), refused(11), read(FABLE, 12));
+		test('a further refusal moves on from the models the message has been on, and once all four refused it the chat says so and orfoni stops', () => {
+			const twice = run(...switched, refused(7), read(OPUS_5_5, 8));
+			expect(twice.refusal).toEqual({ step: 'switching', tried: [OPUS_5_6, OPUS_5_5], to: FABLE });
+			expect(notices(twice).at(-1)).toBe('Opus 5.5 refused this message, so orfoni sends it to Fable 5.2.');
+			const all = run(...switched, refused(7), read(OPUS_5_5, 8), continuing(9), sent(10), refused(11), read(FABLE, 12), continuing(13), sent(14), refused(15), read(OPUS_4_8, 16));
 			expect(all).toMatchObject({ state: 'failed', refusal: null });
-			expect(notices(all).at(-1)).toBe('Opus 5.5, Opus 4.8 and Fable 5.2 refused this message, so orfoni tries no other model.');
+			expect(notices(all).at(-1)).toBe('Opus 5.6, Opus 5.5, Fable 5.2 and Opus 4.8 refused this message, so orfoni tries no other model.');
 		});
 
 		test('the refusal goes once the new model gets somewhere on the main thread, or you move on: a message, an interrupt, Stop, a new conversation, or a continue the hub could not send', () => {
 			const gotSomewhere: SessionInput[] = [hook('tool_start', { toolUseId: 't1', name: 'Bash', input: {} }, 7), hook('stop', { lastAssistantMessage: 'Done.' }, 7)];
 			for (const input of gotSomewhere) expect(run(...switched, input).refusal).toBeNull();
-			const moves: SessionInput[] = [hook('prompt', { text: 'continue' }, 5), { kind: 'interrupted', at: 5 }, { kind: 'stopped', at: 5 }, hook('session_start', { source: 'clear' }, 5, second), { kind: 'continue_dropped', note: 'orfoni could not send this message to Opus 4.8: Claude Code did not start within 30 s', at: 5 }];
+			const moves: SessionInput[] = [hook('prompt', { text: 'continue' }, 5), { kind: 'interrupted', at: 5 }, { kind: 'stopped', at: 5 }, hook('session_start', { source: 'clear' }, 5, second), { kind: 'continue_dropped', note: 'orfoni could not send this message to Opus 5.5: Claude Code did not start within 30 s', at: 5 }];
 			for (const move of moves) {
 				expect(run(started, prompted, refused(3), move).refusal).toBeNull();
-				expect(run(started, prompted, refused(3), read(OPUS_5_5, 4), move).refusal).toBeNull();
+				expect(run(started, prompted, refused(3), read(OPUS_5_6, 4), move).refusal).toBeNull();
 				expect(run(...switched, move).refusal).toBeNull();
 			}
 		});
@@ -552,31 +553,31 @@ describe('reduce', () => {
 		test("a subagent's tool call, another error, and Claude Code ending and starting again on the conversation keep it, since the hub's own switch passes through them", () => {
 			const subagent = hook('tool_start', { toolUseId: 't1', name: 'Bash', input: {}, agentId: 'a1' }, 5);
 			expect(run(started, prompted, refused(3), subagent).refusal).toEqual({ step: 'reading', tried: [] });
-			expect(run(started, prompted, refused(3), read(OPUS_5_5, 4), subagent).refusal).toMatchObject({ step: 'switching' });
+			expect(run(started, prompted, refused(3), read(OPUS_5_6, 4), subagent).refusal).toMatchObject({ step: 'switching' });
 			expect(run(...switched, subagent).refusal).toMatchObject({ step: 'sent' });
-			const relaunched = run(started, prompted, refused(3), read(OPUS_5_5, 4), { kind: 'pane_exited', at: 5 }, hook('session_end', { reason: 'other' }, 5), hook('session_start', { source: 'resume' }, 6));
-			expect(relaunched).toMatchObject({ state: 'idle', refusal: { step: 'switching', tried: [OPUS_5_5], to: OPUS_4_8 } });
+			const relaunched = run(started, prompted, refused(3), read(OPUS_5_6, 4), { kind: 'pane_exited', at: 5 }, hook('session_end', { reason: 'other' }, 5), hook('session_start', { source: 'resume' }, 6));
+			expect(relaunched).toMatchObject({ state: 'idle', refusal: { step: 'switching', tried: [OPUS_5_6], to: OPUS_5_5 } });
 			expect(run(...switched, hook('stop_failure', { error: 'server_error', lastAssistantMessage: null, transcriptPath: null }, 7)).refusal).toMatchObject({ step: 'sent' });
 		});
 
 		const onModel = (id: string, at: number): SessionInput => ({ kind: 'status_line', statusLine: { model: { id, name: id }, effort: 'high', context: null, plan: null }, at });
 
 		test('the session says which models refused and where it went once the hub sends the continue on the new model, and not before', () => {
-			expect(run(started, prompted, refused(3), read(OPUS_5_5, 4)).modelSwitch).toBeNull();
-			expect(run(started, prompted, refused(3), read(OPUS_5_5, 4), continuing(5)).modelSwitch).toEqual({ refusedBy: [OPUS_5_5], to: OPUS_4_8 });
-			expect(run(...switched, refused(7), read(OPUS_4_8, 8), continuing(9)).modelSwitch).toEqual({ refusedBy: [OPUS_5_5, OPUS_4_8], to: FABLE });
+			expect(run(started, prompted, refused(3), read(OPUS_5_6, 4)).modelSwitch).toBeNull();
+			expect(run(started, prompted, refused(3), read(OPUS_5_6, 4), continuing(5)).modelSwitch).toEqual({ refusedBy: [OPUS_5_6], to: OPUS_5_5 });
+			expect(run(...switched, refused(7), read(OPUS_5_5, 8), continuing(9)).modelSwitch).toEqual({ refusedBy: [OPUS_5_6, OPUS_5_5], to: FABLE });
 		});
 
 		test('the switch stands while the session runs on the model it went to: through Claude Code ending, a message from you, Stop, the end of the round, and status lines of that model', () => {
-			const stays: SessionInput[] = [{ kind: 'pane_exited', at: 7 }, hook('prompt', { text: 'Now write the summary' }, 7), { kind: 'stopped', at: 7 }, hook('stop', { lastAssistantMessage: 'Done.' }, 7), onModel(OPUS_4_8, 7), onModel(`${OPUS_4_8}[1m]`, 7)];
-			for (const input of stays) expect(run(...switched, input).modelSwitch).toEqual({ refusedBy: [OPUS_5_5], to: OPUS_4_8 });
+			const stays: SessionInput[] = [{ kind: 'pane_exited', at: 7 }, hook('prompt', { text: 'Now write the summary' }, 7), { kind: 'stopped', at: 7 }, hook('stop', { lastAssistantMessage: 'Done.' }, 7), onModel(OPUS_5_5, 7), onModel(`${OPUS_5_5}[1m]`, 7)];
+			for (const input of stays) expect(run(...switched, input).modelSwitch).toEqual({ refusedBy: [OPUS_5_6], to: OPUS_5_5 });
 		});
 
 		test('the switch ends once the session runs on another model or starts a new conversation', () => {
-			expect(run(...switched, onModel(OPUS_4_8, 7), onModel('claude-sonnet-4-6', 8)).modelSwitch).toBeNull();
-			expect(run(...switched, onModel(OPUS_5_5, 7)).modelSwitch).toBeNull();
+			expect(run(...switched, onModel(OPUS_5_5, 7), onModel('claude-sonnet-4-6', 8)).modelSwitch).toBeNull();
+			expect(run(...switched, onModel(OPUS_5_6, 7)).modelSwitch).toBeNull();
 			expect(run(...switched, hook('session_start', { source: 'clear' }, 7, second)).modelSwitch).toBeNull();
-			expect(run(...switched, hook('session_start', { source: 'resume' }, 7)).modelSwitch).toEqual({ refusedBy: [OPUS_5_5], to: OPUS_4_8 });
+			expect(run(...switched, hook('session_start', { source: 'resume' }, 7)).modelSwitch).toEqual({ refusedBy: [OPUS_5_6], to: OPUS_5_5 });
 		});
 	});
 
